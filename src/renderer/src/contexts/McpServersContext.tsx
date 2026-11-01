@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useCallback, useState, ReactNode } from 'react';
+import { isEqual } from 'lodash';
 import { McpServerConfig } from '@common/types';
 
 import { useApi } from '@/contexts/ApiContext';
@@ -11,6 +12,7 @@ export interface McpServersContextType {
   getScopedServers: (projectDir?: string) => Record<string, McpServerConfig>;
   getMergedServers: (projectDir?: string) => Record<string, McpServerConfig>;
   refreshServers: () => Promise<void>;
+  syncServers: () => Promise<void>;
   addServer: (name: string, config: McpServerConfig, projectDir?: string) => Promise<void>;
   updateServer: (oldName: string, name: string, config: McpServerConfig, projectDir?: string) => Promise<void>;
   removeServer: (name: string, projectDir?: string) => Promise<void>;
@@ -42,6 +44,18 @@ export const McpServersProvider = ({ children }: McpServersProviderProps) => {
       setError(err instanceof Error ? err.message : 'Failed to load MCP servers');
     } finally {
       setLoading(false);
+    }
+  }, [api]);
+
+  // Re-reads the server list without touching `loading` or `error`. Unchanged data keeps the
+  // current objects, so consumers do not re-render; a failed request keeps the servers already shown.
+  const syncServers = useCallback(async () => {
+    try {
+      const result = await api.getMcpServers();
+      setGlobalServers((current) => (isEqual(current, result.global) ? current : result.global));
+      setProjectServers((current) => (isEqual(current, result.projectServers) ? current : result.projectServers));
+    } catch {
+      // Keep the servers already shown.
     }
   }, [api]);
 
@@ -150,6 +164,7 @@ export const McpServersProvider = ({ children }: McpServersProviderProps) => {
       getScopedServers,
       getMergedServers,
       refreshServers,
+      syncServers,
       addServer,
       updateServer,
       removeServer,
@@ -164,6 +179,7 @@ export const McpServersProvider = ({ children }: McpServersProviderProps) => {
       getScopedServers,
       getMergedServers,
       refreshServers,
+      syncServers,
       addServer,
       updateServer,
       removeServer,

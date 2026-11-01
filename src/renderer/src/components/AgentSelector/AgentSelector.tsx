@@ -43,7 +43,7 @@ type Props = {
 export const AgentSelector = memo(
   forwardRef<AgentSelectorRef, Props>(({ projectDir, task, isActive, disabled = false }: Props, ref) => {
     const { t } = useTranslation();
-    const { getMergedServers } = useMcpServers();
+    const { getMergedServers, syncServers } = useMcpServers();
     const mcpServers = useMemo(() => getMergedServers(projectDir), [getMergedServers, projectDir]);
     const extensionToolsInfo = useExtensionTools(projectDir);
     const { projectSettings, saveProjectSettings } = useProjectSettings();
@@ -85,6 +85,13 @@ export const AgentSelector = memo(
         setSelectorVisible(false);
       }
     }, [disabled]);
+
+    // The server list can miss a project that finished loading after this page did; re-read it whenever the selector opens.
+    useEffect(() => {
+      if (selectorVisible) {
+        void syncServers();
+      }
+    }, [selectorVisible, syncServers]);
 
     useHotkeys(
       'alt+t',
