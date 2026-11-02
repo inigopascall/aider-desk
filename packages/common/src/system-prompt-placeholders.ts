@@ -4,6 +4,7 @@ export enum SystemPromptPlaceholder {
   CurrentDate = 'currentDate',
   OsName = 'osName',
   ProjectGitRootDirectory = 'projectGitRootDirectory',
+  TaskId = 'taskId',
 }
 
 export const SYSTEM_PROMPT_PLACEHOLDERS = Object.values(SystemPromptPlaceholder);

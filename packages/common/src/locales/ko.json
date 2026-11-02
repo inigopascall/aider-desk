@@ -770,22 +770,13 @@
       "closeTask": "작업 닫기",
       "browseFolder": "폴더 찾아보기",
       "commandPalette": "명령 팔레트",
-      "enterHotkey": "단축키 입력...",
       "resetToDefaults": "기본값으로 재설정",
-      "hotkeyFormat": "단축키 형식:",
-      "modKey": "Cmd(Mac) 또는 Ctrl(Windows/Linux)에는 'mod'를 사용하세요",
-      "multipleKeys": "여러 키 조합은 쉼표로 구분하세요",
-      "examples": "예시: 'mod+w', 'ctrl+shift+t', 'alt+1,meta+1'",
-      "clickToRecord": "클릭하여 기록",
-      "recording": "키를 누르세요...",
       "addShortcut": "단축키 추가",
       "editShortcut": "단축키 편집",
       "clearShortcut": "단축키 지우기",
       "noShortcut": "설정된 단축키 없음",
       "recordShortcutDescription": "아래의 기록 버튼을 누른 다음 단축키로 사용할 키 조합을 누르세요.",
       "pressKeysToRecord": "기록할 키를 누르세요...",
-      "startRecording": "기록 시작",
-      "stopRecording": "기록 중지",
       "openEditor": "에디터 열기"
     },
     "gui": "모양",
@@ -1020,7 +1011,8 @@
         "taskDir": "이 작업의 작업 디렉터리 (프로젝트 루트 또는 워크트리 사용 시 워크트리 경로)",
         "currentDate": "현재 날짜 문자열",
         "osName": "호스트 운영 체제 이름",
-        "projectGitRootDirectory": "작업이 워크트리를 사용하는 경우 프로젝트 git 루트, 그 외에는 비어 있음"
+        "projectGitRootDirectory": "작업이 워크트리를 사용하는 경우 프로젝트 git 루트, 그 외에는 비어 있음",
+        "taskId": "이 작업의 고유 ID"
       }
     },
     "aider": {
@@ -1140,7 +1132,7 @@
       "livePreviewTooltip": "프롬프트 입력창에서 Markdown 서식을 렌더링하고 기호를 숨깁니다. 편집 중인 줄은 원본 Markdown으로 표시됩니다.",
       "modeAtSign": "@ 멘션 모드",
       "submitOnEnter": "Enter로 보내기",
-      "submitOnEnterTooltip": "사용하는 경우 Enter는 메시지를 보내고 Ctrl+Enter는 새 줄을 삽입합니다. 사용하지 않는 경우(기본값) Ctrl+Enter는 메시지를 보내고 Enter는 새 줄을 삽입합니다. Ctrl+Shift+Enter는 항상 메시지를 보내고 확장된 Markdown 편집기가 열려 있으면 닫습니다."
+      "submitOnEnterTooltip": "사용하는 경우 Enter는 메시지를 보내고 Ctrl+Enter는 새 줄을 삽입합니다. 사용하지 않는 경우(기본값) Ctrl+Enter는 메시지를 보내고 Enter는 새 줄을 삽입합니다. Ctrl+Shift+Enter는 항상 메시지를 보냅니다."
     },
     "network": {
       "proxy": "프록시",
@@ -1864,7 +1856,6 @@
     "stopRecording": "듣기 중지",
     "voiceUnavailable": "마이크에 접근할 수 없습니다. 이 컨텍스트에서는 브라우저의 MediaDevices API가 지원되지 않습니다. HTTPS 또는 localhost를 사용하세요.",
     "savePrompt": "프롬프트 저장",
-    "savePromptDescription": "실행하지 않고 프롬프트 저장",
     "saveError": "프롬프트를 저장하지 못했습니다: {{error}}",
     "autonomyManual": "수동",
     "autonomyManualTooltip": "수동 모드: 진행하기 전에 모든 도구 실행과 계획에 명시적인 승인이 필요합니다. 익숙하지 않은 코드베이스나 위험한 작업에 적합합니다.",
@@ -1918,11 +1909,9 @@
     "clearChat": "채팅 지우기",
     "undoContextChange": "메시지를 이전 상태로 복원",
     "agentModeOnly": "에이전트 모드에서만 사용 가능",
-    "handoffError": "핸드오프 실패: {{error}}",
     "taskInfo": "작업 정보 표시",
     "resizeEditor": "드래그하여 프롬프트 편집기 크기 조절, 더블클릭하여 초기화",
     "restoreEditorSize": "편집기 크기 복원",
-
     "expandEditor": "편집기 펼치기",
     "pastedImage": "붙여넣은 이미지 {{index}}"
   },

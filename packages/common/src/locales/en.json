@@ -921,7 +921,6 @@
       "closeTask": "Close Task",
       "toggleMarkdownEditor": "Cycle Prompt Editor Size",
       "toggleMarkdownEditorMode": "Toggle Live Preview",
-
       "growPromptEditor": "Grow Prompt Editor (hold)",
       "shrinkPromptEditor": "Shrink Prompt Editor (hold)",
       "browseFolder": "Browse Folder",
@@ -929,14 +928,7 @@
       "quickSwitcher": "Quick Task Switcher",
       "globalSearch": "Search All Tasks",
       "topicMap": "Topic Map",
-      "enterHotkey": "Enter hotkey...",
       "resetToDefaults": "Reset to Defaults",
-      "hotkeyFormat": "Hotkey Format:",
-      "modKey": "Use 'mod' for Cmd (Mac) or Ctrl (Windows/Linux)",
-      "multipleKeys": "Separate multiple key combinations with commas",
-      "examples": "Examples: 'mod+w', 'ctrl+shift+t', 'alt+1,meta+1'",
-      "clickToRecord": "Click to record",
-      "recording": "Press keys...",
       "addShortcut": "Add shortcut",
       "editShortcut": "Edit shortcut",
       "clearShortcut": "Clear shortcut",
@@ -1061,7 +1053,8 @@
         "taskDir": "Working directory for this task (project root, or worktree path when using worktrees)",
         "currentDate": "Current date string",
         "osName": "Host operating system name",
-        "projectGitRootDirectory": "Project git root when the task uses a worktree; empty otherwise"
+        "projectGitRootDirectory": "Project git root when the task uses a worktree; empty otherwise",
+        "taskId": "Unique ID of this task"
       },
       "mcpServers": "MCP Servers",
       "provider": "Provider",
@@ -1315,9 +1308,8 @@
       "useVimBindingsTooltip": "Enable Vim key bindings for navigating and editing text in the prompt field.",
       "livePreview": "Live preview",
       "livePreviewTooltip": "Render Markdown formatting in the prompt field and hide its symbols, except on the lines you are editing, which show raw Markdown.",
-
       "submitOnEnter": "Press Enter to send",
-      "submitOnEnterTooltip": "When enabled, Enter sends the message and Ctrl+Enter inserts a new line. When disabled (default), Ctrl+Enter sends the message and Enter inserts a new line. Ctrl+Shift+Enter always sends the message and closes the expanded Markdown editor if open.",
+      "submitOnEnterTooltip": "When enabled, Enter sends the message and Ctrl+Enter inserts a new line. When disabled (default), Ctrl+Enter sends the message and Enter inserts a new line. Ctrl+Shift+Enter always sends the message.",
       "modeAtSign": "@ mention mode"
     },
     "network": {
@@ -1374,11 +1366,6 @@
       "disableCssAnimationsTooltip": "Disables all CSS animations and transitions throughout the interface. Uses React-timer blinking red dots where task activity must remain visible.",
       "messageMap": "Show message map",
       "contextUsageBar": "Show context usage bar"
-    },
-    "promptField": {
-      "agentModeOnly": "This command is only available in agent mode",
-      "invalidCommand": "Invalid command",
-      "saveError": "Failed to save prompt: {{error}}"
     },
     "memory": {
       "configuration": "Configuration",
@@ -2059,7 +2046,6 @@
     "stopRecording": "Stop listening",
     "voiceUnavailable": "Microphone access not available. The browser's MediaDevices API is not supported in this context. Use HTTPS or localhost.",
     "savePrompt": "Save Prompt",
-    "savePromptDescription": "Save prompt without executing",
     "saveError": "Failed to save prompt: {{error}}",
     "autonomyManual": "Manual",
     "autonomyManualTooltip": "Manual mode: Every tool execution and plan requires your explicit approval before proceeding. Best for unfamiliar codebases or risky operations.",
@@ -2113,11 +2099,9 @@
     "clearChat": "Clear chat",
     "undoContextChange": "Restore messages to previous state",
     "agentModeOnly": "Available in Agent mode only",
-    "handoffError": "Handoff failed: {{error}}",
     "taskInfo": "Show task information",
     "resizeEditor": "Drag to resize the prompt editor; double-click to reset",
     "restoreEditorSize": "Restore editor size",
-
     "expandEditor": "Expand editor",
     "pastedImage": "Pasted image {{index}}",
     "closeEditor": "Close editor"

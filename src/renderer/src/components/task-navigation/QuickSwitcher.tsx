@@ -24,7 +24,7 @@ type Entry = {
   projectName: string;
   /** Lower-cased key and name. */
   nameText: string;
-  /** Lower-cased key, name, project, title and topics. */
+  /** Lower-cased key, name, project, title, topics and task id. The id is searchable but never shown. */
   searchText: string;
 };
 
@@ -70,7 +70,7 @@ const QuickSwitcherContent = () => {
           parent: parent ? { name: parent.name, taskKey: getTaskKey(parent, settings) } : undefined,
           projectName,
           nameText,
-          searchText: `${nameText} ${projectName} ${summary?.title ?? ''} ${topicsText}`.toLowerCase(),
+          searchText: `${nameText} ${projectName} ${summary?.title ?? ''} ${topicsText} ${task.id}`.toLowerCase(),
         });
       }
     });

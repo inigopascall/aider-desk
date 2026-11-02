@@ -281,6 +281,37 @@ describe('Prompts with Handlebars', () => {
 
       expect(compiled).toBe('Git root: /test/project');
     });
+
+    it('should include the task id and parent task id in custom system prompts', async () => {
+      mockProfile.systemPrompt = 'Custom prompt';
+      (mockTask as any).taskId = 'task-123';
+      mockTask.task.parentId = 'parent-456';
+
+      const prompt = await promptsManager.getSystemPrompt(mockSettings, mockTask, mockProfile);
+
+      expect(prompt).toContain('<TaskId>task-123</TaskId>');
+      expect(prompt).toContain('<ParentTaskId>parent-456</ParentTaskId>');
+    });
+
+    it('should omit the parent task id in custom system prompts for a top-level task', async () => {
+      mockProfile.systemPrompt = 'Custom prompt';
+      (mockTask as any).taskId = 'task-123';
+      mockTask.task.parentId = null;
+
+      const prompt = await promptsManager.getSystemPrompt(mockSettings, mockTask, mockProfile);
+
+      expect(prompt).toContain('<TaskId>task-123</TaskId>');
+      expect(prompt).not.toContain('<ParentTaskId>');
+    });
+
+    it('should compile taskId and parentTaskId placeholders via compileCustomSystemPrompt', async () => {
+      (mockTask as any).taskId = 'task-123';
+      mockTask.task.parentId = 'parent-456';
+
+      const compiled = await promptsManager.compileCustomSystemPrompt(mockTask, 'Task {{taskId}} of {{parentTaskId}}');
+
+      expect(compiled).toBe('Task task-123 of parent-456');
+    });
   });
 
   describe('Extension integration', () => {

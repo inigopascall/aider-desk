@@ -273,6 +273,19 @@ describe('QuickSwitcher parent context', () => {
     expect(useTaskNavigationStore.getState().pendingActivation?.taskId).toBe(parent.id);
   });
 
+  it('finds a task by part of its id without showing the id', () => {
+    const target = makeTask({ id: '9d904984-1111-2222-3333-444455556666', name: 'Target Task', updatedAt: '2026-10-24T09:00:00.000Z' }, 1);
+    const other = makeTask({ id: 'other-task', name: 'Other Task', updatedAt: '2026-10-24T08:00:00.000Z' }, 2);
+    useProjectStore.setState({ projectTasksMap: new Map([[ALPHA_DIR, [target, other]]]) });
+    openSwitcher();
+
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '9d904984' } });
+    expect(rows()).toHaveLength(1);
+    expect(within(rows()[0]).getByText('Target Task')).toBeInTheDocument();
+    expect(rows()[0].textContent).not.toContain('9d904984');
+  });
+
   it("expands the selected child's topics rather than adding a parent's topics", () => {
     const parent = makeTask(
       {

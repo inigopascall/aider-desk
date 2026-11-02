@@ -40,6 +40,8 @@ export interface PromptTemplateData {
   workflow: string;
   projectGitRootDirectory?: string;
   preCompactionHistoryFiles?: string[];
+  taskId: string;
+  parentTaskId?: string;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type

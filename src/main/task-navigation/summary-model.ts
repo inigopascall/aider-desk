@@ -42,7 +42,7 @@ Rules:
 - A topic summary is one plain line of ten to twenty words, never more than twenty. Describe what was discussed or decided, not who said it.
 - Group related consecutive messages: a typical topic spans two to ten messages. Do not create a topic per message.
 - "title" names what the conversation is about now, weighted towards its most recent topics: four to ten words, no quotes, no trailing period.
-- "description" describes the whole task in thirty to forty words: what it is for, what has been done so far, and where it stands now. Always return it, rewritten to take in the new messages; when nothing important changed, return the current description unchanged.`;
+- "description" describes the whole task in thirty to fifty words: where possible, paint a bird's-eye overview of what the task is and what we are trying to achieve, in clear layman's terms. Always return it, rewritten to take in the new messages; if nothing important changed, you may simply return the current description unchanged.`;
 
 export const SECTION_SYSTEM_PROMPT = `You divide one finished topic of a conversation between a developer and an AI coding assistant into sections, so that a long topic can be scanned. A section is a run of consecutive messages under a one-line title.
 

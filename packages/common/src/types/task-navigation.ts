@@ -32,7 +32,7 @@ export interface TaskTopic {
 export interface TaskSummary {
   /** Title reflecting the most recent focus of the conversation, four to ten words. */
   title: string;
-  /** Plain-language description of the whole task, about thirty to forty words. */
+  /** Plain-language description of the whole task, about thirty to fifty words. */
   description?: string;
   /** Topics in chronological order. */
   topics: TaskTopic[];

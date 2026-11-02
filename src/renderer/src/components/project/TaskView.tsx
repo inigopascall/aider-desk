@@ -72,7 +72,6 @@ import { showErrorNotification } from '@/utils/notifications';
 import { useSearchText } from '@/hooks/useSearchText';
 import { TaskStateActions } from '@/components/message/TaskStateActions';
 import { TaskInfoPanel } from '@/components/message/TaskInfoPanel';
-import { registerAction, unregisterAction } from '@/stores/actionsStore';
 import { getSessionKey, useTerminalVisible, toggleTerminalVisible, setTerminalVisible } from '@/stores/terminalStore';
 import { usePendingMessageScroll } from '@/components/task-navigation/hooks';
 import { TopicMapModal } from '@/components/task-navigation/TopicMapModal';
@@ -277,8 +276,11 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
     const promptAreaLarge = !isMobile && isLargePromptArea(promptAreaMode, promptAreaFraction);
 
     const focusPromptSoon = useCallback(() => {
+      if (!isActive || !isProjectActive) {
+        return;
+      }
       requestAnimationFrame(() => promptFieldRef.current?.focus());
-    }, []);
+    }, [isActive, isProjectActive]);
 
     // Cycle the prompt editor between the user's size, full height and compact.
     const cyclePromptAreaSize = useCallback(() => {
@@ -294,6 +296,8 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
       focusPromptSoon();
     }, [setPromptAreaMode, focusPromptSoon]);
 
+    // Every open project keeps its active task mounted, so the prompt-area hotkeys also
+    // need the project to be active. Otherwise one key press runs once per open project.
     useHotkeys(
       TASK_HOTKEYS.TOGGLE_MARKDOWN_EDITOR,
       (e) => {
@@ -301,7 +305,7 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
         cyclePromptAreaSize();
       },
       {
-        enabled: isActive,
+        enabled: isActive && isProjectActive,
         scopes: 'task',
         enableOnFormTags: true,
         enableOnContentEditable: true,
@@ -316,7 +320,7 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
         stepPromptAreaSize(1);
       },
       {
-        enabled: isActive && !isMobile,
+        enabled: isActive && isProjectActive && !isMobile,
         scopes: 'task',
         enableOnFormTags: true,
         enableOnContentEditable: true,
@@ -330,7 +334,7 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
         stepPromptAreaSize(-1);
       },
       {
-        enabled: isActive && !isMobile,
+        enabled: isActive && isProjectActive && !isMobile,
         scopes: 'task',
         enableOnFormTags: true,
         enableOnContentEditable: true,
@@ -355,7 +359,7 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
         }).catch(() => undefined);
       },
       {
-        enabled: isActive,
+        enabled: isActive && isProjectActive,
         scopes: 'task',
         enableOnFormTags: true,
         enableOnContentEditable: true,
@@ -444,24 +448,6 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
     const toggleSidebar = useCallback(() => {
       setShowSidebar((prev) => !prev);
     }, []);
-
-    useEffect(() => {
-      if (!isActive) {
-        return;
-      }
-      const actions: Record<string, () => void> = {
-        'task.modelSelector': () => projectTopBarRef.current?.openMainModelSelector(),
-        'task.agentProfileSelector': () => taskControlBarRef.current?.openAgentProfileSelector(),
-      };
-      for (const [id, handler] of Object.entries(actions)) {
-        registerAction(id, handler);
-      }
-      return () => {
-        for (const id of Object.keys(actions)) {
-          unregisterAction(id);
-        }
-      };
-    }, [isActive]);
 
     const runTests = useCallback(
       (testCmd?: string) => {

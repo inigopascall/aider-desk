@@ -360,6 +360,9 @@ export class PromptsManager {
     const rulesFiles = await this.getRulesContent(task, agentProfile);
     const customInstructions = [agentProfile.customInstructions, additionalInstructions].filter(Boolean).join('\n\n').trim();
 
+    const taskId = task.taskId;
+    const parentTaskId = task.task.parentId || undefined;
+
     const customSystemPrompt = agentProfile.systemPrompt?.trim();
     if (customSystemPrompt) {
       const compiledSystemPrompt = await this.compileCustomSystemPrompt(task, customSystemPrompt);
@@ -367,7 +370,7 @@ export class PromptsManager {
       const projectDir = task.getProjectDir();
       const parts = [
         compiledSystemPrompt,
-        `<SystemInformation>\n<ProjectWorkingDirectory>${taskDir}</ProjectWorkingDirectory>${taskDir !== projectDir ? `\n<ProjectGitRootDirectory>${projectDir}</ProjectGitRootDirectory>` : ''}\n</SystemInformation>`,
+        `<SystemInformation>\n<ProjectWorkingDirectory>${taskDir}</ProjectWorkingDirectory>${taskDir !== projectDir ? `\n<ProjectGitRootDirectory>${projectDir}</ProjectGitRootDirectory>` : ''}\n<TaskId>${taskId}</TaskId>${parentTaskId ? `\n<ParentTaskId>${parentTaskId}</ParentTaskId>` : ''}\n</SystemInformation>`,
       ];
       if (rulesFiles) {
         parts.push(`<Rules>\n${rulesFiles}\n</Rules>`);
@@ -396,6 +399,8 @@ export class PromptsManager {
       toolPermissions,
       workflow: '', // Placeholder
       projectGitRootDirectory: task.getTaskDir() !== task.getProjectDir() ? task.getProjectDir() : undefined,
+      taskId,
+      parentTaskId,
       toolConstants: {
         SUBAGENTS_TOOL_GROUP_NAME,
         SUBAGENTS_TOOL_RUN_TASK,
@@ -449,6 +454,8 @@ export class PromptsManager {
         currentDate: new Date().toDateString(),
         osName,
         projectGitRootDirectory: taskDir !== projectDir ? projectDir : '',
+        taskId: task.taskId,
+        parentTaskId: task.task.parentId || '',
       });
     } catch (error) {
       logger.warn(`Failed to compile custom system prompt placeholders: ${error}`);

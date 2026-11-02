@@ -5,10 +5,10 @@ export const PROMPT_AREA_MODE_STORAGE_KEY = 'prompt-area-mode';
 export const MIN_PROMPT_AREA_FRACTION = 0.15;
 export const MAX_PROMPT_AREA_FRACTION = 0.85;
 /** From this share of the task view upwards, the prompt editor counts as large. */
-export const LARGE_PROMPT_AREA_FRACTION = 1 / 3;
+const LARGE_PROMPT_AREA_FRACTION = 1 / 3;
 /** How far one press, or one key repeat, of the grow and shrink hotkeys moves the prompt area's top edge. */
-export const PROMPT_AREA_STEP_PX = 20;
-export const PROMPT_AREA_SLIDE_MS = 200;
+const PROMPT_AREA_STEP_PX = 20;
+const PROMPT_AREA_SLIDE_MS = 200;
 
 /**
  * - `user`: the height set by dragging or with the grow/shrink hotkeys, or the content height when none is set.
@@ -82,7 +82,8 @@ const writeStoredSize = ({ mode, fraction }: PromptAreaSize) => {
       localStorage.setItem(PROMPT_AREA_FRACTION_STORAGE_KEY, String(fraction));
     }
   } catch {
-    // Ignore unavailable or restricted localStorage.
+    // Unavailable or restricted localStorage. Other task views would read the old size back, so do not notify them.
+    return;
   }
   window.dispatchEvent(new Event(PROMPT_AREA_SIZE_CHANGE_EVENT));
 };
@@ -173,7 +174,10 @@ export const usePromptAreaResize = (
 
   // Follow changes made in other task views.
   useEffect(() => {
-    const syncFromStorage = () => setSize(readStoredSize());
+    const syncFromStorage = () => {
+      const stored = readStoredSize();
+      setSize((current) => (current.mode === stored.mode && current.fraction === stored.fraction ? current : stored));
+    };
     window.addEventListener(PROMPT_AREA_SIZE_CHANGE_EVENT, syncFromStorage);
     return () => window.removeEventListener(PROMPT_AREA_SIZE_CHANGE_EVENT, syncFromStorage);
   }, []);

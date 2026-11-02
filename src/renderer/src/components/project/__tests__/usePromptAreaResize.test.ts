@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   clampPromptAreaFraction,
@@ -176,5 +176,18 @@ describe('usePromptAreaResize', () => {
     const second = renderResizeHook();
     act(() => first.result.current.resetSize());
     expect(second.result.current.fraction).toBeNull();
+  });
+
+  it('keeps a mode change when the size cannot be stored', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota exceeded');
+    });
+    try {
+      const { result } = renderResizeHook();
+      act(() => result.current.cycleMode());
+      expect(result.current.mode).toBe('full');
+    } finally {
+      setItem.mockRestore();
+    }
   });
 });

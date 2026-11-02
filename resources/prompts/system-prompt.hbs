@@ -131,6 +131,8 @@
     <OperatingSystem>{{osName}}</OperatingSystem>
     <ProjectWorkingDirectory>{{taskDir}}</ProjectWorkingDirectory>
     {{#if projectGitRootDirectory}}<ProjectGitRootDirectory>{{projectGitRootDirectory}}</ProjectGitRootDirectory>{{/if}}
+    <TaskId>{{taskId}}</TaskId>
+    {{#if parentTaskId}}<ParentTaskId>{{parentTaskId}}</ParentTaskId>{{/if}}
   </SystemInformation>
 
   {{#if preCompactionHistoryFiles}}
