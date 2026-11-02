@@ -73,7 +73,10 @@ describe('task keys', () => {
 
   it('fills and clamps the settings', () => {
     expect(getTaskNavigationSettings(undefined)).toEqual(DEFAULT_TASK_NAVIGATION_SETTINGS);
-    expect(getTaskNavigationSettings({ taskNavigation: { quickSwitcherCount: 50 } }).quickSwitcherCount).toBe(20);
+    expect(DEFAULT_TASK_NAVIGATION_SETTINGS.quickSwitcherCount).toBe(30);
+    expect(getTaskNavigationSettings({ taskNavigation: { quickSwitcherCount: 12 } }).quickSwitcherCount).toBe(12);
+    expect(getTaskNavigationSettings({ taskNavigation: { quickSwitcherCount: 30 } }).quickSwitcherCount).toBe(30);
+    expect(getTaskNavigationSettings({ taskNavigation: { quickSwitcherCount: 50 } }).quickSwitcherCount).toBe(30);
     expect(getTaskNavigationSettings({ taskNavigation: { quickSwitcherCount: 1 } }).quickSwitcherCount).toBe(3);
     expect(getTaskNavigationSettings({ taskNavigation: { quickSwitcherTopicCount: 9 } }).quickSwitcherTopicCount).toBe(4);
     expect(getTaskNavigationSettings({ taskNavigation: { quickSwitcherTopicCount: 0 } }).quickSwitcherTopicCount).toBe(1);

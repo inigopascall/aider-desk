@@ -8,6 +8,7 @@ import { TaskSummaryPreview } from './TaskSummaryPreview';
 import { GENERATING_TASK_NAME, formatRelativeTime, getProjectName, getTaskActivity, getTaskTimestamp, tokenize } from './utils';
 
 import { TaskStateChip } from '@/components/common/TaskStateChip';
+import { Toggle } from '@/components/common/Toggle';
 import { TaskStatusIcon } from '@/components/project/TaskSidebar/TaskStatusIcon';
 import { useOverlayRegistration } from '@/hooks/useOverlayFocusRestore';
 import { useProjectStore } from '@/stores/projectStore';
@@ -44,7 +45,9 @@ const QuickSwitcherContent = () => {
   const [filter, setFilter] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [hideDone, setHideDone] = useState(true);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const entries = useMemo(() => {
     const result: Entry[] = [];
@@ -75,11 +78,12 @@ const QuickSwitcherContent = () => {
   }, [projectTasksMap, settings]);
 
   const visibleEntries = useMemo(() => {
+    const eligibleEntries = entries.filter((entry) => !hideDone || entry.task.state !== DefaultTaskState.Done);
     const tokens = tokenize(filter);
     if (tokens.length === 0) {
-      return entries.filter((entry) => !entry.task.archived).slice(0, settings.quickSwitcherCount);
+      return eligibleEntries.filter((entry) => !entry.task.archived).slice(0, settings.quickSwitcherCount);
     }
-    return entries
+    return eligibleEntries
       .filter((entry) => tokens.every((token) => entry.searchText.includes(token)))
       .map((entry, order) => ({
         entry,
@@ -89,11 +93,18 @@ const QuickSwitcherContent = () => {
       .sort((first, second) => second.score - first.score || first.order - second.order)
       .slice(0, MAX_FILTERED_RESULTS)
       .map(({ entry }) => entry);
-  }, [entries, filter, settings.quickSwitcherCount]);
+  }, [entries, filter, hideDone, settings.quickSwitcherCount]);
 
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${selectedIndex}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [selectedIndex]);
+  }, [selectedIndex, visibleEntries]);
+
+  const handleHideDoneChange = (checked: boolean) => {
+    setHideDone(checked);
+    setSelectedIndex(0);
+    setExpandedTaskId(null);
+    inputRef.current?.focus();
+  };
 
   const selectEntry = useCallback(
     (entry: Entry) => {
@@ -152,7 +163,7 @@ const QuickSwitcherContent = () => {
         className="bg-bg-secondary-light-strongest shadow-2xl rounded-md border border-bg-tertiary-strong w-[1008px] max-w-[94vw] max-h-[70vh] flex flex-col overflow-hidden"
         onClick={stopPropagation}
       >
-        <div className="px-3 py-2 border-b border-bg-tertiary-strong">
+        <div className="px-3 py-2 border-b border-bg-tertiary-strong flex items-center gap-3 shrink-0">
           <input
             type="text"
             value={filter}
@@ -162,14 +173,18 @@ const QuickSwitcherContent = () => {
             }}
             onKeyDown={handleKeyDown}
             autoFocus
+            ref={inputRef}
             placeholder={t('taskNavigation.quickSwitcher.placeholder')}
-            className="w-full bg-transparent text-sm text-text-primary placeholder-text-muted focus:outline-none"
+            className="flex-1 min-w-0 bg-transparent text-sm text-text-primary placeholder-text-muted focus:outline-none"
             spellCheck={false}
           />
+          <div className="shrink-0">
+            <Toggle size="sm" checked={hideDone} label={t('taskNavigation.quickSwitcher.hideDone')} onChange={handleHideDoneChange} />
+          </div>
         </div>
         <div
           ref={listRef}
-          className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-bg-tertiary scrollbar-track-bg-primary-light scrollbar-rounded"
+          className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-bg-tertiary scrollbar-track-bg-primary-light scrollbar-rounded"
         >
           {visibleEntries.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-text-muted">
@@ -191,7 +206,7 @@ const QuickSwitcherContent = () => {
             ))
           )}
         </div>
-        <div className="px-3 py-1.5 border-t border-bg-tertiary-strong flex items-center gap-3 text-2xs text-text-muted">
+        <div className="px-3 py-1.5 border-t border-bg-tertiary-strong flex items-center gap-3 text-2xs text-text-muted shrink-0">
           <span className="flex-1 truncate">{t('taskNavigation.quickSwitcher.hint')}</span>
           <button type="button" className="hover:text-text-primary" onClick={() => openGlobalSearch(filter.trim())}>
             {t('taskNavigation.quickSwitcher.searchEverywhere')}

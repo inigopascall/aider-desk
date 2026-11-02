@@ -29,6 +29,11 @@
       "project": "Проекты"
     }
   },
+  "taskNavigation": {
+    "quickSwitcher": {
+      "hideDone": "Скрыть завершённые"
+    }
+  },
   "uiActions": {
     "openModelSelector": "Открыть выбор модели",
     "changeAgentProfile": "Сменить профиль агента",

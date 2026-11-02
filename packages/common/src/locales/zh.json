@@ -29,6 +29,11 @@
       "project": "项目"
     }
   },
+  "taskNavigation": {
+    "quickSwitcher": {
+      "hideDone": "隐藏已完成任务"
+    }
+  },
   "uiActions": {
     "openModelSelector": "打开模型选择器",
     "changeAgentProfile": "更改代理配置",

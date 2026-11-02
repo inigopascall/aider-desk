@@ -74,7 +74,7 @@ export const DEFAULT_TASK_NAVIGATION_SETTINGS: TaskNavigationSettings = {
   autoRegenerateTitle: false,
   searchIndexEnabled: true,
   conceptSearchEnabled: true,
-  quickSwitcherCount: 6,
+  quickSwitcherCount: 30,
   quickSwitcherTopicCount: 1,
   projectPrefixes: {},
 };
@@ -100,7 +100,7 @@ export const getTaskNavigationSettings = (settings?: { taskNavigation?: Partial<
     autoRegenerateTitle: configured.autoRegenerateTitle ?? defaults.autoRegenerateTitle,
     searchIndexEnabled: configured.searchIndexEnabled ?? defaults.searchIndexEnabled,
     conceptSearchEnabled: configured.conceptSearchEnabled ?? defaults.conceptSearchEnabled,
-    quickSwitcherCount: Number.isFinite(count) ? Math.min(20, Math.max(3, Math.round(count))) : defaults.quickSwitcherCount,
+    quickSwitcherCount: Number.isFinite(count) ? Math.min(30, Math.max(3, Math.round(count))) : defaults.quickSwitcherCount,
     quickSwitcherTopicCount: Number.isFinite(topicCount) ? Math.min(4, Math.max(1, Math.round(topicCount))) : defaults.quickSwitcherTopicCount,
     projectPrefixes: { ...(configured.projectPrefixes ?? {}) },
   };

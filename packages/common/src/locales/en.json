@@ -43,7 +43,8 @@
       "noTasks": "No tasks in the open projects",
       "noMatches": "No matching tasks",
       "hint": "↑↓ navigate · Enter open · Tab topics · Esc close",
-      "searchEverywhere": "Search all conversations"
+      "searchEverywhere": "Search all conversations",
+      "hideDone": "Hide Done"
     },
     "search": {
       "placeholder": "Search every task and conversation...",

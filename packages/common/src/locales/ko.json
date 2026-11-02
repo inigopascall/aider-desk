@@ -29,6 +29,11 @@
       "project": "프로젝트"
     }
   },
+  "taskNavigation": {
+    "quickSwitcher": {
+      "hideDone": "완료된 작업 숨기기"
+    }
+  },
   "uiActions": {
     "openModelSelector": "모델 선택기 열기",
     "changeAgentProfile": "에이전트 프로필 변경",

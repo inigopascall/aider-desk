@@ -48,7 +48,7 @@ const makeTask = (overrides: Partial<TaskData> = {}, taskNumber: number | null =
     id: 'task',
     baseDir: ALPHA_DIR,
     name,
-    state: DefaultTaskState.Done,
+    state: DefaultTaskState.Todo,
     createdAt: '2026-10-24T08:00:00.000Z',
     updatedAt: '2026-10-24T09:00:00.000Z',
     aiderTotalCost: 0,
@@ -331,5 +331,121 @@ describe('QuickSwitcher parent context', () => {
     expect(screen.getByText(fallback)).toBeInTheDocument();
     fireEvent.click(screen.getByText(fallback));
     expect(useTaskNavigationStore.getState().pendingActivation?.taskId).toBe(task.id);
+  });
+});
+
+describe('QuickSwitcher', () => {
+  beforeEach(() => {
+    resetStores();
+  });
+
+  it('hides Done tasks by default and toggles them while retaining focus', () => {
+    const tasks = [
+      makeTask({ id: 'done', name: 'Done Task', state: DefaultTaskState.Done, updatedAt: '2026-10-24T09:00:00.000Z' }),
+      makeTask({ id: 'todo', name: 'Todo Task', state: DefaultTaskState.Todo, updatedAt: '2026-10-24T08:00:00.000Z' }),
+      makeTask({ id: 'progress', name: 'In Progress Task', state: DefaultTaskState.InProgress, updatedAt: '2026-10-24T07:00:00.000Z' }),
+    ];
+    useProjectStore.setState({ projectTasksMap: new Map([[ALPHA_DIR, tasks]]) });
+    openSwitcher();
+    const toggle = screen.getByRole('checkbox', { name: 'taskNavigation.quickSwitcher.hideDone' });
+    expect(toggle).toBeChecked();
+    expect(screen.queryByText('Done Task')).toBeNull();
+    expect(screen.getByText('Todo Task')).toBeInTheDocument();
+    expect(screen.getByText('In Progress Task')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.getByText('Done Task')).toBeInTheDocument();
+    expect(screen.getByText('Todo Task')).toBeInTheDocument();
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    fireEvent.click(toggle);
+    expect(screen.queryByText('Done Task')).toBeNull();
+    expect(screen.getByRole('textbox')).toHaveFocus();
+  });
+
+  it('filters Done and active tasks without losing the filter when toggled', () => {
+    const tasks = [
+      makeTask({ id: 'done', name: 'Common Done', state: DefaultTaskState.Done, updatedAt: '2026-10-24T09:00:00.000Z' }),
+      makeTask({ id: 'todo', name: 'Common Todo', state: DefaultTaskState.Todo, updatedAt: '2026-10-24T08:00:00.000Z' }),
+    ];
+    useProjectStore.setState({ projectTasksMap: new Map([[ALPHA_DIR, tasks]]) });
+    openSwitcher();
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Common' } });
+    expect(screen.queryByText('Common Done')).toBeNull();
+    expect(screen.getByText('Common Todo')).toBeInTheDocument();
+    const toggle = screen.getByRole('checkbox', { name: 'taskNavigation.quickSwitcher.hideDone' });
+    fireEvent.click(toggle);
+    expect(screen.getByText('Common Done')).toBeInTheDocument();
+    expect(input).toHaveValue('Common');
+    fireEvent.click(toggle);
+    expect(screen.queryByText('Common Done')).toBeNull();
+    expect(input).toHaveValue('Common');
+  });
+
+  it('limits filtered results to 30 after filtering eligible tasks', () => {
+    const tasks = [
+      ...Array.from({ length: 30 }, (_, index) =>
+        makeTask({
+          id: `done-${index}`,
+          name: `Common Done ${index}`,
+          state: DefaultTaskState.Done,
+          updatedAt: new Date(Date.UTC(2026, 9, 24, 10, index)).toISOString(),
+        }),
+      ),
+      ...Array.from({ length: 31 }, (_, index) =>
+        makeTask({
+          id: `todo-${index}`,
+          name: `Common Todo ${index}`,
+          state: DefaultTaskState.Todo,
+          updatedAt: new Date(Date.UTC(2026, 9, 24, 9, index)).toISOString(),
+        }),
+      ),
+    ];
+    useProjectStore.setState({ projectTasksMap: new Map([[ALPHA_DIR, tasks]]) });
+    openSwitcher();
+    expect(rows()).toHaveLength(30);
+    expect(rows().every((row) => row.textContent?.includes('Common Todo'))).toBe(true);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Common' } });
+    expect(rows()).toHaveLength(30);
+    expect(rows().every((row) => row.textContent?.includes('Common Todo'))).toBe(true);
+  });
+
+  it('wraps selection across 35 tasks and activates the last row', () => {
+    const epoch = Date.parse('2026-10-24T10:00:00.000Z');
+    const tasks = Array.from({ length: 35 }, (_, index) =>
+      makeTask({
+        id: `task-${index}`,
+        name: `Task ${index}`,
+        updatedAt: new Date(epoch - index * 60000).toISOString(),
+      }),
+    );
+    useProjectStore.setState({ projectTasksMap: new Map([[ALPHA_DIR, tasks]]) });
+    openSwitcher();
+    expect(rows()).toHaveLength(30);
+    expect(rows()[0]).toHaveTextContent('Task 0');
+    expect(rows()[29]).toHaveTextContent('Task 29');
+    expect(screen.queryByText('Task 30')).toBeNull();
+    const lastRow = rows()[29];
+    const scrollSpy = vi.spyOn(lastRow, 'scrollIntoView');
+    const input = screen.getByRole('textbox');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(useTaskNavigationStore.getState().pendingActivation?.taskId).toBe('task-29');
+    scrollSpy.mockRestore();
+  });
+
+  it('resets selection when Done visibility changes', () => {
+    const done = makeTask({ id: 'done', name: 'Done', state: DefaultTaskState.Done, updatedAt: '2026-10-24T10:00:00.000Z' });
+    const first = makeTask({ id: 'first', name: 'First', updatedAt: '2026-10-24T09:00:00.000Z' });
+    const second = makeTask({ id: 'second', name: 'Second', updatedAt: '2026-10-24T08:00:00.000Z' });
+    useProjectStore.setState({ projectTasksMap: new Map([[ALPHA_DIR, [done, first, second]]]) });
+    openSwitcher();
+    const input = screen.getByRole('textbox');
+    const toggle = screen.getByRole('checkbox', { name: 'taskNavigation.quickSwitcher.hideDone' });
+    fireEvent.click(toggle);
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.click(toggle);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(useTaskNavigationStore.getState().pendingActivation?.taskId).toBe('first');
   });
 });

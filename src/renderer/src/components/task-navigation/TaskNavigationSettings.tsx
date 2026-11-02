@@ -162,7 +162,7 @@ export const TaskNavigationSettings = ({ settings, setSettings }: Props) => {
             id="task-navigation-quick-switcher-count"
             type="number"
             min={3}
-            max={20}
+            max={30}
             size="sm"
             wrapperClassName="w-20"
             value={countText}

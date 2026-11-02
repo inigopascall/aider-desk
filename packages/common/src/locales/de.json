@@ -29,6 +29,11 @@
       "project": "Projekte"
     }
   },
+  "taskNavigation": {
+    "quickSwitcher": {
+      "hideDone": "Erledigte ausblenden"
+    }
+  },
   "uiActions": {
     "openModelSelector": "Modellauswahl öffnen",
     "changeAgentProfile": "Agent-Profil ändern",
