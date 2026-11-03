@@ -97,6 +97,8 @@ import {
   TopicCompactionTarget,
   TaskTopicEstimates,
   EffectiveModelSettings,
+  QuickChat,
+  QuickChatSendRequest,
 } from '@common/types';
 import { ApplicationAPI, RendererProcessMemoryInfo } from '@common/api';
 import { type AxiosInstance, create } from 'axios';
@@ -964,6 +966,15 @@ export class BrowserApi implements ApplicationAPI {
   }
   restoreCompactionArchive(baseDir: string, taskId: string, archiveId: string): Promise<TaskData> {
     return this.post('/task-navigation/compaction/restore-archive', { projectDir: baseDir, taskId, archiveId });
+  }
+  listQuickChats(baseDir: string, taskId: string): Promise<QuickChat[]> {
+    return this.post('/quick-chat/list', { projectDir: baseDir, taskId });
+  }
+  sendQuickChatMessage(baseDir: string, taskId: string, request: QuickChatSendRequest): Promise<QuickChat> {
+    return this.post('/quick-chat/send', { projectDir: baseDir, taskId, request });
+  }
+  async deleteQuickChat(baseDir: string, taskId: string, chatId: string): Promise<void> {
+    await this.post('/quick-chat/delete', { projectDir: baseDir, taskId, chatId });
   }
 
   getRecentProjects(): Promise<string[]> {

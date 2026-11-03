@@ -2345,5 +2345,29 @@
       "high": "Hoch",
       "xhigh": "xHigh"
     }
+  },
+  "quickChat": {
+    "title": "Schnellchat",
+    "open": "Schnellchats öffnen",
+    "general": "Allgemeiner Chat",
+    "newChat": "Neuer Chat",
+    "explain": "Auf einfachem Deutsch erklären",
+    "thinking": "Denke nach…",
+    "input": "Ihre Nachricht",
+    "placeholder": "Stellen Sie eine Anschlussfrage…",
+    "send": "Senden",
+    "retry": "Erneut versuchen",
+    "close": "Schließen",
+    "delete": "Löschen",
+    "deleteTitle": "Schnellchat löschen?",
+    "deleteConfirm": "Dieser Chat und seine Antworten werden dauerhaft gelöscht.",
+    "cancel": "Abbrechen",
+    "showMore": "Mehr anzeigen",
+    "showLess": "Weniger anzeigen",
+    "truncated": "Ein Teil der Unterhaltung wurde ausgelassen, weil sie für dieses Modell zu lang war.",
+    "defaultModel": "Standard",
+    "modelFallback": "Standard verwendet zuerst das Themenkartenmodell, dann das Aufgabenbenennungsmodell und anschließend das Agentenmodell der Aufgabe.",
+    "includeRepoMappings": "Repository-Zuordnungen einbeziehen",
+    "repoMappingsHint": "Repository-Zuordnungen ebenfalls senden, wenn der Agent der Aufgabe sie einbezieht."
   }
 }

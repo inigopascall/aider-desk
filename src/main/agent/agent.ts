@@ -1965,6 +1965,11 @@ export class Agent {
     return contextFiles.filter((file) => !file.disabled && !ruleFilePaths.has(resolveSelectionPath(file.path, task.getProjectDir())));
   }
 
+  /** Builds the context-file messages without a conversation. */
+  public prepareContextFileMessages(task: Task, profile: AgentProfile, contextFiles: ContextFile[], targetModelId?: string): Promise<ModelMessage[]> {
+    return this.prepareMessages(task, profile, [], contextFiles, targetModelId);
+  }
+
   private async prepareMessages(
     task: Task,
     profile: AgentProfile,

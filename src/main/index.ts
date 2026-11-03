@@ -17,6 +17,7 @@ import { Store } from '@/store';
 import logger, { eventTransport } from '@/logger';
 import { initManagers } from '@/managers';
 import { setupTaskNavigationIpcHandlers } from '@/task-navigation/ipc';
+import setupQuickChatIpcHandlers from '@/quick-chat/ipc';
 import { createLoadRetryHandler, getDefaultProjectSettings, initPath } from '@/utils';
 import { WindowManager } from '@/window-manager';
 
@@ -459,6 +460,7 @@ app.whenReady().then(async () => {
     // Initialize IPC handlers
     setupIpcHandlers(managers.eventsHandler, managers.serverController, managers.pythonInstaller);
     setupTaskNavigationIpcHandlers();
+    setupQuickChatIpcHandlers();
 
     if (!HEADLESS_MODE) {
       // Create the first window

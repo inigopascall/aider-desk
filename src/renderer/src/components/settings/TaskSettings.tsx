@@ -27,6 +27,7 @@ import { useModes } from '@/hooks/useModes';
 import { Input } from '@/components/common/Input';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { TaskNavigationSettings } from '@/components/task-navigation/TaskNavigationSettings';
+import { QuickChatSettings } from '@/components/quick-chat/QuickChatSettings';
 import { getPathBasename } from '@/utils/path-utils';
 
 const WORKING_MODE_ITEMS: ItemConfig<WorkingMode>[] = [
@@ -746,6 +747,7 @@ export const TaskSettings = ({ settings, setSettings, openProjects = [], outline
         </div>
       </Section>
       <TaskNavigationSettings settings={settings} setSettings={setSettings} />
+      <QuickChatSettings settings={settings} setSettings={setSettings} />
     </div>
   );
 };

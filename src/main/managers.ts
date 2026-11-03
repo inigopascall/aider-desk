@@ -23,6 +23,7 @@ import { EventsHandler } from '@/events-handler';
 import { PromptsManager } from '@/prompts';
 import { PythonDependenciesInstaller } from '@/python-dependencies-installer';
 import { initTaskNavigation } from '@/task-navigation/task-navigation-manager';
+import initQuickChat from '@/quick-chat/quick-chat-manager';
 import { initRepositoryMappings } from '@/repository-mappings/mappings-manager';
 
 export interface ManagersResult {
@@ -150,6 +151,7 @@ export const initManagers = async (store: Store, windowManager?: WindowManager):
 
   // Initialize task navigation (task numbers, topic maps, global search index)
   const taskNavigationManager = initTaskNavigation({ store, projectManager, modelManager });
+  const quickChatManager = initQuickChat({ store, projectManager, modelManager, dataManager });
 
   // Initialize built-in repository mappings (codebase outline, Laravel schema/models/routes)
   const repositoryMappingsManager = initRepositoryMappings({ store, projectManager, modelManager, eventManager });
@@ -210,6 +212,7 @@ export const initManagers = async (store: Store, windowManager?: WindowManager):
       versionsManager.destroy();
       dataManager.close();
       taskNavigationManager.dispose();
+      quickChatManager.dispose();
       repositoryMappingsManager.dispose();
 
       await Promise.all([

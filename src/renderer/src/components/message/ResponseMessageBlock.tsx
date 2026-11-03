@@ -1,12 +1,17 @@
+import { ResponseMessage, getWorkflowColor } from '@common/types';
 import { clsx } from 'clsx';
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { RiRobot2Line } from 'react-icons/ri';
 import { LuWorkflow } from 'react-icons/lu';
-import { ResponseMessage, getWorkflowColor } from '@common/types';
+import { RiRobot2Line } from 'react-icons/ri';
+
+import { useQuickChat } from '../quick-chat/context';
+import { captureQuickChatAnchor } from '../quick-chat/anchors';
+import { useQuickChatHighlights } from '../quick-chat/useQuickChatHighlights';
 
 import { MessageBar } from './MessageBar';
 
 import { useParsedContent } from '@/hooks/useParsedContent';
+import { useQuickChatStore } from '@/stores/quickChatStore';
 
 const flashQuoteSelection = (range: Range) => {
   if (!range.getClientRects) {
@@ -66,7 +71,10 @@ export const ResponseMessageBlock = ({
   onQuoteSelection,
 }: Props) => {
   const contentRef = useRef<HTMLDivElement>(null);
-  const [isQuoteSelecting, setIsQuoteSelecting] = useState(false);
+  const quickChat = useQuickChat();
+  const [selectionMode, setSelectionMode] = useState<'quote' | 'explain' | null>(null);
+  const isQuoteSelecting = selectionMode !== null;
+  const quickChatHighlights = useQuickChatHighlights(contentRef, message.id, message.finished === true);
   const baseClasses = 'rounded-md max-w-full text-xs bg-bg-secondary text-text-primary';
 
   const workflowMeta = message.promptContext?.workflow;
@@ -74,25 +82,33 @@ export const ResponseMessageBlock = ({
   const parsedContent = useParsedContent(baseDir, message.content, allFiles, renderMarkdown, showThinking, message.reasoning);
 
   const handleMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (onQuoteSelection && event.button === 0 && event.ctrlKey) {
-      setIsQuoteSelecting(true);
+    if (event.button !== 0 || !event.ctrlKey) {
+      return;
+    }
+    if (event.shiftKey) {
+      if (quickChat && message.finished === true) {
+        setSelectionMode('explain');
+      }
+    } else if (onQuoteSelection) {
+      setSelectionMode('quote');
     }
   };
 
   useEffect(() => {
-    if (!isQuoteSelecting) {
+    if (!selectionMode) {
       return undefined;
     }
 
-    const cancel = () => setIsQuoteSelecting(false);
+    const cancel = () => setSelectionMode(null);
     const handleMouseUp = (event: globalThis.MouseEvent) => {
-      setIsQuoteSelecting(false);
-      if (!event.ctrlKey || !onQuoteSelection) {
+      const mode = selectionMode;
+      setSelectionMode(null);
+      if (!event.ctrlKey || !mode) {
         return;
       }
 
       const selection = window.getSelection();
-      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      if (!selection || selection.isCollapsed !== false || selection.rangeCount === 0) {
         return;
       }
 
@@ -107,11 +123,26 @@ export const ResponseMessageBlock = ({
         return;
       }
 
-      flashQuoteSelection(range);
-      onQuoteSelection(selectedText);
+      if (mode === 'quote') {
+        flashQuoteSelection(range);
+        onQuoteSelection?.(selectedText);
+      } else if (quickChat && message.finished === true) {
+        const anchor = captureQuickChatAnchor(content, range);
+        if (!anchor) {
+          return;
+        }
+        flashQuoteSelection(range);
+        selection.removeAllRanges();
+        useQuickChatStore.getState().actions.startExplanation(quickChat.api, quickChat.baseDir, quickChat.taskId, message.id, anchor);
+      }
     };
     const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.key === 'Control' || event.key === 'Escape') {
+      if (event.key === 'Control') {
+        cancel();
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
         cancel();
       }
     };
@@ -119,15 +150,17 @@ export const ResponseMessageBlock = ({
     window.addEventListener('mouseup', handleMouseUp);
     window.addEventListener('blur', cancel);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('mouseup', handleMouseUp);
       window.removeEventListener('blur', cancel);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isQuoteSelecting, onQuoteSelection]);
+  }, [selectionMode, onQuoteSelection, quickChat, message.id, message.finished]);
 
   if (!parsedContent || (Array.isArray(parsedContent) && parsedContent.length === 0)) {
-    return null;
+    return quickChatHighlights;
   }
 
   return (
@@ -168,6 +201,7 @@ export const ResponseMessageBlock = ({
           showActivityIndicator={showActivityIndicator}
         />
       )}
+      {quickChatHighlights}
     </div>
   );
 };

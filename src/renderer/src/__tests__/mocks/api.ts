@@ -40,6 +40,7 @@ import {
   GlobalSearchResponse,
   SearchIndexStatus,
   TopicCompactionPreview,
+  QuickChat,
 } from '@common/types';
 
 const EMPTY_SEARCH_INDEX_STATUS: SearchIndexStatus = {
@@ -199,6 +200,9 @@ export const createMockApi = (overrides: Partial<ApplicationAPI> = {}): MockedOb
     compactTopic: vi.fn((): Promise<TaskData> => Promise.resolve({ id: 'mock-task-id' } as TaskData)),
     undoTopicCompaction: vi.fn((): Promise<TaskData> => Promise.resolve({ id: 'mock-task-id' } as TaskData)),
     restoreCompactionArchive: vi.fn((): Promise<TaskData> => Promise.resolve({ id: 'mock-task-id' } as TaskData)),
+    listQuickChats: vi.fn((): Promise<QuickChat[]> => Promise.resolve([])),
+    sendQuickChatMessage: vi.fn((): Promise<QuickChat> => Promise.resolve({ id: 'chat-1', messageId: 'message-1', createdAt: '', updatedAt: '', turns: [] })),
+    deleteQuickChat: vi.fn((): Promise<void> => Promise.resolve(undefined)),
 
     // Recent projects operations
     getRecentProjects: vi.fn((): Promise<string[]> => Promise.resolve([])),

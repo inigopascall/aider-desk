@@ -29,6 +29,7 @@ import { ProjectManager } from '@/project';
 import { EventsHandler } from '@/events-handler';
 import { Store } from '@/store';
 import { TaskNavigationApi } from '@/task-navigation/task-navigation-api';
+import QuickChatApi from '@/quick-chat/quick-chat-api';
 import { isDev, isElectron } from '@/app';
 import { PythonDependenciesInstaller } from '@/python-dependencies-installer';
 import { createCorsOriginValidator } from '@/server/cors';
@@ -167,6 +168,7 @@ export class ServerController {
     new ExtensionsApi(this.eventsHandler).registerRoutes(apiRouter);
     new SkillsApi(this.eventsHandler).registerRoutes(apiRouter);
     new TaskNavigationApi().registerRoutes(apiRouter);
+    new QuickChatApi().registerRoutes(apiRouter);
 
     // Mount the API router globally under /api
     this.app.use('/api', apiRouter);

@@ -2462,5 +2462,29 @@
       "high": "高",
       "xhigh": "xHigh"
     }
+  },
+  "quickChat": {
+    "title": "快速聊天",
+    "open": "打开快速聊天",
+    "general": "常规聊天",
+    "newChat": "新建聊天",
+    "explain": "用通俗易懂的中文解释",
+    "thinking": "思考中…",
+    "input": "您的消息",
+    "placeholder": "提出后续问题…",
+    "send": "发送",
+    "retry": "重试",
+    "close": "关闭",
+    "delete": "删除",
+    "deleteTitle": "删除快速聊天？",
+    "deleteConfirm": "此聊天及其回答将被永久删除。",
+    "cancel": "取消",
+    "showMore": "显示更多",
+    "showLess": "显示更少",
+    "truncated": "由于对话对该模型来说过长，部分内容已被省略。",
+    "defaultModel": "默认",
+    "modelFallback": "默认设置依次使用主题地图模型、任务名称模型，然后使用任务的智能体模型。",
+    "includeRepoMappings": "包含仓库映射",
+    "repoMappingsHint": "如果任务的智能体包含仓库映射，也一并发送。"
   }
 }

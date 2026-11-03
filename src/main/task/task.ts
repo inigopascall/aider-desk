@@ -64,7 +64,7 @@ import {
   ContextEntryStatus,
   getRepositoryMappingsSettings,
 } from '@common/types';
-import { parsePartialJson } from 'ai';
+import { parsePartialJson, type ModelMessage } from 'ai';
 import {
   extractImagesFromContent,
   extractProviderModel,
@@ -3433,6 +3433,17 @@ export class Task {
 
   public getContextMessages() {
     return this.contextManager.getContextMessages();
+  }
+
+  /** Loads the conversation and returns it up to the requested stored message. */
+  public async getContextMessagesUpTo(messageId: string): Promise<ContextMessage[]> {
+    await this.contextManager.getContextMessages();
+    return this.contextManager.getMessagesUpTo(messageId);
+  }
+
+  /** Builds the task's context-file messages for a profile and model. */
+  public async getContextFileMessages(profile: AgentProfile, targetModelId: string): Promise<ModelMessage[]> {
+    return this.agent.prepareContextFileMessages(this, profile, await this.getContextFiles(), targetModelId);
   }
 
   public getSkillManager(): SkillManager {

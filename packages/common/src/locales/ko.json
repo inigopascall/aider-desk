@@ -2458,5 +2458,29 @@
       "high": "높음",
       "xhigh": "xHigh"
     }
+  },
+  "quickChat": {
+    "title": "빠른 채팅",
+    "open": "빠른 채팅 열기",
+    "general": "일반 채팅",
+    "newChat": "새 채팅",
+    "explain": "쉬운 한국어로 설명",
+    "thinking": "생각 중…",
+    "input": "메시지",
+    "placeholder": "후속 질문을 입력하세요…",
+    "send": "보내기",
+    "retry": "다시 시도",
+    "close": "닫기",
+    "delete": "삭제",
+    "deleteTitle": "빠른 채팅을 삭제하시겠습니까?",
+    "deleteConfirm": "이 채팅과 답변이 영구적으로 삭제됩니다.",
+    "cancel": "취소",
+    "showMore": "더 보기",
+    "showLess": "간단히 보기",
+    "truncated": "이 모델이 처리하기에 대화가 너무 길어 일부 내용이 생략되었습니다.",
+    "defaultModel": "기본값",
+    "modelFallback": "기본값은 먼저 토픽 맵 모델, 다음으로 작업 이름 모델, 마지막으로 작업의 에이전트 모델을 사용합니다.",
+    "includeRepoMappings": "저장소 매핑 포함",
+    "repoMappingsHint": "작업의 에이전트가 저장소 매핑을 포함할 때 함께 전송합니다."
   }
 }

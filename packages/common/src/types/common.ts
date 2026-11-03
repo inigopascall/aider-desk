@@ -23,6 +23,7 @@ import { ContextFile, ContextMemoryMode, ContextMessage, PromptContext, UsageRep
 
 import type { TaskNavigationSettings } from './task-navigation';
 import type { RepositoryMappingsSettings } from './repository-mappings';
+import type { QuickChatSettings } from './quick-chat';
 
 // Worktree schema definition
 export const WorktreeSchema = z.object({
@@ -1084,6 +1085,7 @@ export interface SettingsData {
   workflowConfigs?: Record<string, WorkflowConfig>;
   taskNavigation?: Partial<TaskNavigationSettings>;
   repositoryMappings?: Partial<RepositoryMappingsSettings>;
+  quickChat?: Partial<QuickChatSettings>;
 }
 
 export interface ProviderProfile {

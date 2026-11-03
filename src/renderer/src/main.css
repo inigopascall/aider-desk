@@ -444,3 +444,11 @@ body.disable-css-streaming-animations
   outline: 2px solid var(--color-info-light);
   outline-offset: 1px;
 }
+
+::highlight(quick-chat) {
+  background-color: color-mix(in srgb, var(--color-info) 20%, transparent);
+}
+
+::highlight(quick-chat-hover) {
+  background-color: color-mix(in srgb, var(--color-info) 38%, transparent);
+}

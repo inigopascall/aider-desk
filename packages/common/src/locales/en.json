@@ -2651,5 +2651,29 @@
       "high": "High",
       "xhigh": "xHigh"
     }
+  },
+  "quickChat": {
+    "title": "Quick chat",
+    "open": "Open quick chats",
+    "general": "General chat",
+    "newChat": "New chat",
+    "explain": "Explain in plain English",
+    "thinking": "Thinking…",
+    "input": "Your message",
+    "placeholder": "Ask a follow-up question…",
+    "send": "Send",
+    "retry": "Try again",
+    "close": "Close",
+    "delete": "Delete",
+    "deleteTitle": "Delete quick chat?",
+    "deleteConfirm": "This chat and its answers will be permanently deleted.",
+    "cancel": "Cancel",
+    "showMore": "Show more",
+    "showLess": "Show less",
+    "truncated": "Part of the conversation was left out because it was too long for this model.",
+    "defaultModel": "Default",
+    "modelFallback": "Default uses the topic map model, then the task name model, then the task’s agent model.",
+    "includeRepoMappings": "Include repository mappings",
+    "repoMappingsHint": "Also send repository mappings when the task’s agent includes them."
   }
 }

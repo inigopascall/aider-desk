@@ -75,6 +75,7 @@ import { TaskInfoPanel } from '@/components/message/TaskInfoPanel';
 import { getSessionKey, useTerminalVisible, toggleTerminalVisible, setTerminalVisible } from '@/stores/terminalStore';
 import { usePendingMessageScroll } from '@/components/task-navigation/hooks';
 import { TopicMapModal } from '@/components/task-navigation/TopicMapModal';
+import { QuickChatProvider } from '@/components/quick-chat/QuickChatProvider';
 
 type AddFileDialogOptions = {
   readOnly: boolean;
@@ -1001,56 +1002,58 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
             )}
             <ExtensionComponentWrapper placement="task-messages-top" />
             <div className="overflow-hidden flex-grow relative">
-              {isActive && isProjectActive && <TopicMapModal task={task} onScrollToMessage={handleScrollToMessage} />}
-              {loaded && isSwitchingTask && (messagesPending || displayedMessages.length > 0) && <LoadingOverlay message={t('common.loadingMessages')} />}
-              {!isSwitchingTask && visibleMessages.length === 0 && !loading && !messagesPending && !inProgress ? (
-                <WelcomeMessage onModeChange={handleModeChange} mode={currentMode} projectDir={projectDir} taskId={task.id} />
-              ) : (
-                <>
-                  {fullMessageRendering ? (
-                    <Messages
-                      ref={setMessagesRef}
-                      baseDir={projectDir}
-                      taskId={task.id}
-                      inProgress={inProgress}
-                      messages={displayedMessages}
-                      workflowRuns={workflowRuns}
-                      allFiles={allFiles}
-                      renderMarkdown={renderMarkdown!}
-                      onContainerRef={setSearchContainer}
-                      removeMessage={handleRemoveMessage}
-                      removeGroup={handleRemoveGroup}
-                      redoUserPrompt={handleRedoUserPrompt}
-                      editUserMessage={handleEditUserMessage}
-                      onInterrupt={handleInterruptResponse}
-                      onForkFromMessage={handleForkFromMessage}
-                      onRemoveUpToMessage={handleRemoveUpToMessage}
-                      onQuoteSelection={handleQuoteSelection}
-                    />
-                  ) : (
-                    <VirtualizedMessages
-                      ref={setMessagesRef}
-                      isActive={isActive && isProjectActive}
-                      baseDir={projectDir}
-                      taskId={task.id}
-                      inProgress={inProgress}
-                      messages={displayedMessages}
-                      workflowRuns={workflowRuns}
-                      allFiles={allFiles}
-                      renderMarkdown={renderMarkdown!}
-                      onContainerRef={setSearchContainer}
-                      removeMessage={handleRemoveMessage}
-                      removeGroup={handleRemoveGroup}
-                      redoUserPrompt={handleRedoUserPrompt}
-                      editUserMessage={handleEditUserMessage}
-                      onInterrupt={handleInterruptResponse}
-                      onForkFromMessage={handleForkFromMessage}
-                      onRemoveUpToMessage={handleRemoveUpToMessage}
-                      onQuoteSelection={handleQuoteSelection}
-                    />
-                  )}
-                </>
-              )}
+              <QuickChatProvider baseDir={projectDir} taskId={task.id} active={isActive && isProjectActive} loaded={loaded}>
+                {isActive && isProjectActive && <TopicMapModal task={task} onScrollToMessage={handleScrollToMessage} />}
+                {loaded && isSwitchingTask && (messagesPending || displayedMessages.length > 0) && <LoadingOverlay message={t('common.loadingMessages')} />}
+                {!isSwitchingTask && visibleMessages.length === 0 && !loading && !messagesPending && !inProgress ? (
+                  <WelcomeMessage onModeChange={handleModeChange} mode={currentMode} projectDir={projectDir} taskId={task.id} />
+                ) : (
+                  <>
+                    {fullMessageRendering ? (
+                      <Messages
+                        ref={setMessagesRef}
+                        baseDir={projectDir}
+                        taskId={task.id}
+                        inProgress={inProgress}
+                        messages={displayedMessages}
+                        workflowRuns={workflowRuns}
+                        allFiles={allFiles}
+                        renderMarkdown={renderMarkdown!}
+                        onContainerRef={setSearchContainer}
+                        removeMessage={handleRemoveMessage}
+                        removeGroup={handleRemoveGroup}
+                        redoUserPrompt={handleRedoUserPrompt}
+                        editUserMessage={handleEditUserMessage}
+                        onInterrupt={handleInterruptResponse}
+                        onForkFromMessage={handleForkFromMessage}
+                        onRemoveUpToMessage={handleRemoveUpToMessage}
+                        onQuoteSelection={handleQuoteSelection}
+                      />
+                    ) : (
+                      <VirtualizedMessages
+                        ref={setMessagesRef}
+                        isActive={isActive && isProjectActive}
+                        baseDir={projectDir}
+                        taskId={task.id}
+                        inProgress={inProgress}
+                        messages={displayedMessages}
+                        workflowRuns={workflowRuns}
+                        allFiles={allFiles}
+                        renderMarkdown={renderMarkdown!}
+                        onContainerRef={setSearchContainer}
+                        removeMessage={handleRemoveMessage}
+                        removeGroup={handleRemoveGroup}
+                        redoUserPrompt={handleRedoUserPrompt}
+                        editUserMessage={handleEditUserMessage}
+                        onInterrupt={handleInterruptResponse}
+                        onForkFromMessage={handleForkFromMessage}
+                        onRemoveUpToMessage={handleRemoveUpToMessage}
+                        onQuoteSelection={handleQuoteSelection}
+                      />
+                    )}
+                  </>
+                )}
+              </QuickChatProvider>
             </div>
             <ExtensionComponentWrapper placement="task-messages-bottom" />
             {showTaskInfoPanel && <TaskInfoPanel task={task} messageCount={visibleMessages.length || 0} onClose={() => setShowTaskInfoPanel(false)} />}

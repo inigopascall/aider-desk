@@ -2,20 +2,21 @@ import { useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { toPng } from 'html-to-image';
-import { UsageReportData, Message, isGroupMessage } from '@common/types';
+import { UsageReportData, Message, isAssistantGroupMessage, isGroupMessage, isResponseMessage } from '@common/types';
 import { MdBookmark, MdBookmarkBorder, MdCallSplit, MdDeleteForever, MdDeleteSweep, MdEdit, MdImage, MdRedo } from 'react-icons/md';
 import { FaEllipsisVertical } from 'react-icons/fa6';
 import { twMerge } from 'tailwind-merge';
 import { clsx } from 'clsx';
 
 import { IconButton } from '../common/IconButton';
+import { QuickChatButton } from '../quick-chat/QuickChatButton';
+import { useQuickChat } from '../quick-chat/context';
 
 import { CopyMessageButton } from './CopyMessageButton';
 import { UsageInfo } from './UsageInfo';
 import { extractFirstLine, truncateTitle } from './outline';
 
 import { TaskActivityIndicator } from '@/components/common/TaskActivityIndicator';
-
 import { useApi } from '@/contexts/ApiContext';
 import { useClickOutside } from '@/hooks/useClickOutside';
 import { ExtensionComponentWrapper } from '@/components/extensions/ExtensionComponentWrapper';
@@ -59,6 +60,7 @@ export const MessageBar = ({
 }: Props) => {
   const { t } = useTranslation();
   const api = useApi();
+  const quickChat = useQuickChat();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -66,6 +68,7 @@ export const MessageBar = ({
   const disableCssStreamingAnimations = useSettingsStore((state) => state.settings?.disableCssStreamingAnimations ?? true);
   const taskId = useMessagesTaskId();
   const bookmarkable = !isGroupMessage(message) && !message.promptContext?.group;
+  const quickChatResponse = isResponseMessage(message) ? message : isAssistantGroupMessage(message) ? message.responseMessage : null;
   const bookmarkTaskId = bookmarkable ? taskId : undefined;
   const bookmarked = useIsBookmarked(bookmarkTaskId, message.id);
   const bookmarkLabel = useMemo(() => truncateTitle(extractFirstLine(content ?? message.content ?? '')), [content, message.content]);
@@ -173,6 +176,7 @@ export const MessageBar = ({
           />
         )}
         {content && <CopyMessageButton content={content} className="transition-colors text-text-dark hover:text-text-primary" alwaysShow={true} />}
+
         {hasMenuItems && (
           <div ref={buttonRef}>
             <IconButton
@@ -182,6 +186,7 @@ export const MessageBar = ({
             />
           </div>
         )}
+        {quickChat && quickChatResponse?.finished === true && <QuickChatButton messageId={quickChatResponse.id} />}
       </div>
       {isMenuOpen &&
         menuPosition &&

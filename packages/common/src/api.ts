@@ -59,6 +59,8 @@ import {
   SettingsData,
   TaskCreatedData,
   TaskData,
+  QuickChat,
+  QuickChatSendRequest,
   TaskStateData,
   TerminalData,
   TerminalExitData,
@@ -270,6 +272,10 @@ export interface ApplicationAPI {
   compactTopic: (baseDir: string, taskId: string, target: TopicCompactionTarget, options: TopicCompactionOptions) => Promise<TaskData>;
   undoTopicCompaction: (baseDir: string, taskId: string, compactionId: string) => Promise<TaskData>;
   restoreCompactionArchive: (baseDir: string, taskId: string, archiveId: string) => Promise<TaskData>;
+  // Quick chat (side conversations about one assistant message)
+  listQuickChats: (baseDir: string, taskId: string) => Promise<QuickChat[]>;
+  sendQuickChatMessage: (baseDir: string, taskId: string, request: QuickChatSendRequest) => Promise<QuickChat>;
+  deleteQuickChat: (baseDir: string, taskId: string, chatId: string) => Promise<void>;
   getRecentProjects: () => Promise<string[]>;
   addRecentProject: (baseDir: string) => Promise<void>;
   removeRecentProject: (baseDir: string) => Promise<void>;
