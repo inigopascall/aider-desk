@@ -458,18 +458,18 @@ body.disable-css-streaming-animations
 }
 
 .quick-chat-mark {
-  background-color: var(--quick-chat-highlight);
-  color: #000;
-  border-radius: 0.2rem;
-  padding: 0.125rem 0;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
 }
 
-.quick-chat-mark[data-hovered='true'] {
-  background-color: var(--quick-chat-highlight-hover);
+.quick-chat-underline {
+  border-bottom: 2px dotted var(--quick-chat-highlight);
+  transition: border-color 120ms ease;
+}
+
+.quick-chat-underline[data-hovered='true'] {
+  border-bottom-color: var(--quick-chat-highlight-hover);
 }
 
 .quick-chat-code-mark {

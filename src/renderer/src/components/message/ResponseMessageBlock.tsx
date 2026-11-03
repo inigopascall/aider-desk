@@ -7,6 +7,7 @@ import { ResponseMessage, getWorkflowColor, type QuickChat } from '@common/types
 import { useQuickChat } from '../quick-chat/context';
 import { captureQuickChatAnchor } from '../quick-chat/anchors';
 import { QuickChatMarkContext, type MarkContextValue } from '../quick-chat/mark-context';
+import { QuickChatUnderlines } from '../quick-chat/QuickChatUnderlines';
 
 import { MessageBar } from './MessageBar';
 
@@ -218,22 +219,25 @@ export const ResponseMessageBlock = ({
           )}
         </div>
         <QuickChatMarkContext.Provider value={markContext}>
-          <div
-            ref={contentRef}
-            onMouseDown={handleMouseDown}
-            onClickCapture={(event) => {
-              if (event.altKey && quickChat && message.finished === true && event.target instanceof Element && event.target.closest('a')) {
-                event.preventDefault();
-              }
-            }}
-            data-response-content
-            className={clsx(
-              'flex-grow-1 w-full min-w-0 overflow-hidden',
-              selectionMode === 'quote' && 'quote-selection-source',
-              selectionMode === 'explain' && 'explain-selection-source',
-            )}
-          >
-            {parsedContent}
+          <div className="relative min-w-0 w-full">
+            <div
+              ref={contentRef}
+              onMouseDown={handleMouseDown}
+              onClickCapture={(event) => {
+                if (event.altKey && quickChat && message.finished === true && event.target instanceof Element && event.target.closest('a')) {
+                  event.preventDefault();
+                }
+              }}
+              data-response-content
+              className={clsx(
+                'flex-grow-1 w-full min-w-0 overflow-hidden',
+                selectionMode === 'quote' && 'quote-selection-source',
+                selectionMode === 'explain' && 'explain-selection-source',
+              )}
+            >
+              {parsedContent}
+            </div>
+            {answered.length > 0 && <QuickChatUnderlines contentRef={contentRef} enabled={answered.length > 0} revision={parsedContent} hovered={hovered} />}
           </div>
         </QuickChatMarkContext.Provider>
       </div>

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -244,5 +246,44 @@ describe('render-time quick-chat marks', () => {
     selection?.addRange(range);
     fireEvent.click(mark);
     expect(openChat).not.toHaveBeenCalled();
+  });
+
+  it('keeps the markers transparent without band decoration', () => {
+    const css = readFileSync('src/renderer/src/main.css', 'utf8');
+    const rule = css.match(/\.quick-chat-mark\s*\{([^}]+)\}/)?.[1] ?? '';
+    expect(rule).toContain('background: transparent');
+    expect(rule).toContain('color: inherit');
+    expect(rule).not.toMatch(/padding|radius|box-decoration|transition/);
+    expect(css).not.toContain(".quick-chat-mark[data-hovered='true']");
+  });
+
+  it('draws a sibling layer without mutating content and shares the hovered stroke colour', async () => {
+    setChats([answeredChat('plain bold')]);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (handle: number) => window.clearTimeout(handle));
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+      return (this.classList.contains('quick-chat-mark') ? [new DOMRect(20, 20, 50, 10)] : []) as unknown as DOMRectList;
+    });
+    const { container } = renderMessage(baseMessage('plain **bold**'));
+    const content = container.querySelector('[data-response-content]')!;
+    const layer = container.querySelector('[data-quick-chat-underlines]')!;
+    expect(layer.parentElement).toBe(content.parentElement);
+    expect(content.contains(layer)).toBe(false);
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+    const changed = vi.fn();
+    const observer = new MutationObserver(changed);
+    observer.observe(content, { childList: true, subtree: true, characterData: true });
+    try {
+      await waitFor(() => expect(layer.querySelectorAll('.quick-chat-underline').length).toBeGreaterThan(0));
+      expect(changed).not.toHaveBeenCalled();
+      const mark = container.querySelector('mark')!;
+      fireEvent.pointerEnter(mark);
+      layer.querySelectorAll('.quick-chat-underline').forEach((stroke) => expect(stroke).toHaveAttribute('data-hovered', 'true'));
+      fireEvent.pointerLeave(mark);
+      layer.querySelectorAll('.quick-chat-underline').forEach((stroke) => expect(stroke).not.toHaveAttribute('data-hovered'));
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      observer.disconnect();
+    }
   });
 });
