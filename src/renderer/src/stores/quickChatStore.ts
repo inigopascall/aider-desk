@@ -6,7 +6,7 @@ import { useTaskNavigationStore } from './taskNavigationStore';
 import { useCommandPaletteStore } from './commandPaletteStore';
 
 import type { ApplicationAPI } from '@common/api';
-import type { QuickChat, QuickChatAnchor, QuickChatSendRequest } from '@common/types';
+import type { QuickChat, QuickChatAnchor, QuickChatSendRequest, QuickChatTurn } from '@common/types';
 
 export type QuickChatSession = {
   key: string;
@@ -19,12 +19,14 @@ export type QuickChatSession = {
 
 export const getQuickChatTaskKey = (baseDir: string, taskId: string): string => JSON.stringify([baseDir, taskId]);
 
-type QuickChatOperation = {
+export type QuickChatOperation = {
   pending: boolean;
   error?: string;
   request?: QuickChatSendRequest;
   draft: string;
   draftAtRequest?: string;
+  optimisticTurn?: QuickChatTurn;
+  failedAction?: 'remove' | 'fold';
 };
 
 type QuickChatState = {
@@ -44,6 +46,7 @@ type QuickChatState = {
     setDraft: (key: string, text: string) => void;
     send: (api: ApplicationAPI, session: QuickChatSession, text?: string) => Promise<boolean>;
     retry: (api: ApplicationAPI, session: QuickChatSession) => Promise<boolean>;
+    fold: (api: ApplicationAPI, session: QuickChatSession) => Promise<boolean>;
     remove: (api: ApplicationAPI, session: QuickChatSession) => Promise<boolean>;
   };
 };
@@ -64,10 +67,26 @@ const store = createWithEqualityFn<QuickChatState>()(
       if (current?.pending) {
         return false;
       }
+      const optimisticTurn: QuickChatTurn = {
+        id: uniqueKey(),
+        role: 'user',
+        content: request.text ?? '',
+        ...(request.text === undefined ? { kind: 'explain' } : {}),
+        createdAt: new Date().toISOString(),
+      };
       set((state) => ({
         operations: {
           ...state.operations,
-          [session.key]: { ...operation(state, session.key), pending: true, error: undefined, request, draftAtRequest: draftAtSend },
+          [session.key]: {
+            ...operation(state, session.key),
+            pending: true,
+            error: undefined,
+            request,
+            draftAtRequest: draftAtSend,
+            draft: '',
+            optimisticTurn,
+            failedAction: undefined,
+          },
         },
       }));
       try {
@@ -88,7 +107,8 @@ const store = createWithEqualityFn<QuickChatState>()(
                 error: undefined,
                 request: undefined,
                 draftAtRequest: undefined,
-                draft: operation(state, session.key).draft === draftAtSend ? '' : operation(state, session.key).draft,
+                optimisticTurn: undefined,
+                failedAction: undefined,
               },
             },
           };
@@ -96,7 +116,73 @@ const store = createWithEqualityFn<QuickChatState>()(
         return true;
       } catch (error) {
         set((state) => ({
-          operations: { ...state.operations, [session.key]: { ...operation(state, session.key), pending: false, error: sanitizeError(error) } },
+          operations: {
+            ...state.operations,
+            [session.key]: {
+              ...operation(state, session.key),
+              pending: false,
+              error: sanitizeError(error),
+              optimisticTurn: undefined,
+              draft: operation(state, session.key).draft || draftAtSend || request.text || '',
+            },
+          },
+        }));
+        return false;
+      }
+    };
+
+    const finishChat = async (api: ApplicationAPI, session: QuickChatSession, kind: 'remove' | 'fold'): Promise<boolean> => {
+      const current = get().operations[session.key];
+      const key = getQuickChatTaskKey(session.baseDir, session.taskId);
+      const chat = (get().chatsByTask[key] ?? []).find((item) => item.id === session.chatId);
+      if (current?.pending || !session.chatId || !chat || (kind === 'fold' && !chat.turns.some((turn) => turn.role === 'assistant'))) {
+        return false;
+      }
+      set((state) => ({
+        operations: {
+          ...state.operations,
+          [session.key]: {
+            ...operation(state, session.key),
+            pending: true,
+            error: undefined,
+            request: undefined,
+            draftAtRequest: undefined,
+            failedAction: undefined,
+          },
+        },
+      }));
+      try {
+        await (kind === 'fold'
+          ? api.foldQuickChat(session.baseDir, session.taskId, session.chatId)
+          : api.deleteQuickChat(session.baseDir, session.taskId, session.chatId));
+        set((state) => ({
+          chatsByTask: { ...state.chatsByTask, [key]: (state.chatsByTask[key] ?? []).filter((item) => item.id !== session.chatId) },
+          openSession: state.openSession?.key === session.key ? null : state.openSession,
+          sessions: Object.fromEntries(
+            Object.entries(state.sessions).filter(
+              ([sessionKey, item]) =>
+                sessionKey !== session.key && !(item.baseDir === session.baseDir && item.taskId === session.taskId && item.chatId === session.chatId),
+            ),
+          ),
+          operations: Object.fromEntries(
+            Object.entries(state.operations).filter(
+              ([operationKey]) =>
+                operationKey !== session.key &&
+                !(
+                  state.sessions[operationKey]?.baseDir === session.baseDir &&
+                  state.sessions[operationKey]?.taskId === session.taskId &&
+                  state.sessions[operationKey]?.chatId === session.chatId
+                ),
+            ),
+          ),
+        }));
+        return true;
+      } catch (error) {
+        set((state) => ({
+          operations: {
+            ...state.operations,
+            [session.key]: { ...operation(state, session.key), pending: false, error: sanitizeError(error), failedAction: kind },
+          },
         }));
         return false;
       }
@@ -132,7 +218,7 @@ const store = createWithEqualityFn<QuickChatState>()(
             });
           }
         },
-        startExplanation: (api, baseDir, taskId, messageId, anchor) => {
+        startExplanation: (_api, baseDir, taskId, messageId, anchor) => {
           showQuickChat();
           const session = { key: uniqueKey(), baseDir, taskId, messageId, anchor };
           set((state) => ({
@@ -140,7 +226,6 @@ const store = createWithEqualityFn<QuickChatState>()(
             openSession: session,
             operations: { ...state.operations, [session.key]: { pending: false, draft: '' } },
           }));
-          void sendRequest(api, session, { messageId, anchor }, '');
         },
         startGeneral: (baseDir, taskId, messageId) => {
           showQuickChat();
@@ -179,12 +264,30 @@ const store = createWithEqualityFn<QuickChatState>()(
           showQuickChat();
           set({ openSession: session });
         },
-        close: () => set({ openSession: null }),
+        close: () =>
+          set((state) => {
+            const session = state.openSession;
+            if (!session) {
+              return { openSession: null };
+            }
+            const current = operation(state, session.key);
+            if (session.anchor && !session.chatId && !current.request && !current.pending) {
+              const sessions = { ...state.sessions };
+              const operations = { ...state.operations };
+              delete sessions[session.key];
+              delete operations[session.key];
+              return { openSession: null, sessions, operations };
+            }
+            return { openSession: null };
+          }),
         setDraft: (key, text) => set((state) => ({ operations: { ...state.operations, [key]: { ...operation(state, key), draft: text } } })),
         send: async (api, session, text) => {
           const current = get().operations[session.key];
-          const value = text ?? current?.draft ?? '';
+          const value = (text ?? current?.draft ?? '').trim();
           const draftAtSend = current?.draft ?? '';
+          if (!value && (session.chatId || !session.anchor)) {
+            return false;
+          }
           const request: QuickChatSendRequest = session.chatId
             ? { chatId: session.chatId, messageId: session.messageId, text: value }
             : session.anchor
@@ -195,45 +298,25 @@ const store = createWithEqualityFn<QuickChatState>()(
           return sendRequest(api, session, request, draftAtSend);
         },
         retry: async (api, session) => {
-          const request = get().operations[session.key]?.request;
-          return request
-            ? sendRequest(api, session, request, get().operations[session.key]?.draftAtRequest ?? '')
-            : session.chatId
+          const current = get().operations[session.key];
+          const request = current?.request;
+          if (request) {
+            const draftBeforeRetry = current?.draft ?? '';
+            const result = await sendRequest(api, session, request, current?.draftAtRequest ?? '');
+            const after = get().operations[session.key];
+            if (result && draftBeforeRetry && draftBeforeRetry !== request.text && !after?.draft) {
+              get().actions.setDraft(session.key, draftBeforeRetry);
+            }
+            return result;
+          }
+          return current?.failedAction === 'fold'
+            ? get().actions.fold(api, session)
+            : current?.failedAction === 'remove'
               ? get().actions.remove(api, session)
               : false;
         },
-        remove: async (api, session) => {
-          const current = get().operations[session.key];
-          if (current?.pending || !session.chatId) {
-            return false;
-          }
-          set((state) => ({
-            operations: {
-              ...state.operations,
-              [session.key]: { ...operation(state, session.key), pending: true, request: undefined, draftAtRequest: undefined, error: undefined },
-            },
-          }));
-          try {
-            await api.deleteQuickChat(session.baseDir, session.taskId, session.chatId);
-            set((state) => {
-              const key = getQuickChatTaskKey(session.baseDir, session.taskId);
-              return {
-                chatsByTask: { ...state.chatsByTask, [key]: (state.chatsByTask[key] ?? []).filter((chat) => chat.id !== session.chatId) },
-                openSession: state.openSession?.key === session.key ? null : state.openSession,
-                sessions: Object.fromEntries(Object.entries(state.sessions).filter(([key, item]) => key !== session.key && item.chatId !== session.chatId)),
-                operations: Object.fromEntries(
-                  Object.entries(state.operations).filter(([key]) => key !== session.key && state.sessions[key]?.chatId !== session.chatId),
-                ),
-              };
-            });
-            return true;
-          } catch (error) {
-            set((state) => ({
-              operations: { ...state.operations, [session.key]: { ...operation(state, session.key), pending: false, error: sanitizeError(error) } },
-            }));
-            return false;
-          }
-        },
+        fold: (api, session) => finishChat(api, session, 'fold'),
+        remove: (api, session) => finishChat(api, session, 'remove'),
       },
     };
   }),

@@ -1,13 +1,22 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { QuickChatMarkdown } from './QuickChatMarkdown';
+
 export const QuickChatPassage = ({ text }: { text: string }) => {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const collapsible = text.length > 180 || (text.match(/\n/g)?.length ?? 0) > 3;
+  const paragraphs = text.trim().split(/\n\s*\n/);
+  const collapsible = paragraphs.length > 5 || text.length > 2500;
+  const content = (expanded || !collapsible ? paragraphs : paragraphs.slice(0, 5)).join('\n\n').slice(0, 2500);
   return (
-    <div className="border-l-2 border-border-accent pl-3 text-sm text-text-secondary whitespace-pre-wrap">
-      <div className={!expanded && collapsible ? 'line-clamp-3' : undefined}>{text}</div>
+    <div className="text-sm text-text-secondary">
+      <QuickChatMarkdown
+        content={content
+          .split('\n')
+          .map((line) => `> ${line}`)
+          .join('\n')}
+      />
       {collapsible && (
         <button type="button" className="mt-1 text-xs text-text-accent" onClick={() => setExpanded((value) => !value)}>
           {expanded ? t('quickChat.showLess') : t('quickChat.showMore')}

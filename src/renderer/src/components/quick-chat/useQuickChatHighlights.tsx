@@ -1,18 +1,22 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 
 import { reanchorQuickChat } from './anchors';
 import { useQuickChat } from './context';
-import { QuickChatTooltip } from './QuickChatTooltip';
-import { hoverQuickChatRange, registerQuickChatRanges, removeQuickChatRanges } from './highlightRegistry';
+import { computeQuickChatRects } from './highlightGeometry';
+import { registerQuickChatRanges, removeQuickChatRanges } from './highlightRegistry';
 
 import type { QuickChat } from '@common/types';
 
 import { getQuickChatTaskKey, useQuickChatStore } from '@/stores/quickChatStore';
 
-type Entry = { range: Range; chat: QuickChat };
-type Tooltip = { content: string; rect: DOMRect };
+type Entry = { range: Range; chat: QuickChat; rects: DOMRect[] };
 
-export const useQuickChatHighlights = (contentRef: RefObject<HTMLDivElement | null>, messageId: string, enabled: boolean): ReactNode => {
+export const useQuickChatHighlights = (
+  contentRef: RefObject<HTMLDivElement | null>,
+  messageId: string,
+  enabled: boolean,
+  layerRef: RefObject<HTMLDivElement | null>,
+): void => {
   const context = useQuickChat();
   const chats = useQuickChatStore((state) => (context ? state.chatsByTask[getQuickChatTaskKey(context.baseDir, context.taskId)] : undefined));
   const answered = useMemo(
@@ -23,182 +27,127 @@ export const useQuickChatHighlights = (contentRef: RefObject<HTMLDivElement | nu
     [chats, context, enabled, messageId],
   );
   const owner = useRef(Symbol('quick-chat'));
-  const ownerId = owner.current;
   const entries = useRef<Entry[]>([]);
-  const hovered = useRef<QuickChat | null>(null);
-  const tooltipRef = useRef<HTMLDivElement>(null);
-  const originalCursor = useRef('');
-  const hideTimer = useRef<number | null>(null);
-  const showTimer = useRef<number | null>(null);
   const frame = useRef<number | null>(null);
-  const [tooltip, setTooltip] = useState<Tooltip | null>(null);
+  const needsReanchor = useRef(false);
 
   useLayoutEffect(() => {
+    const ownerId = owner.current;
     const content = contentRef.current;
+    const layer = layerRef.current;
+    const originalCursor = content?.style.cursor ?? '';
+    const drawRects = () => {
+      if (!layer) {
+        return;
+      }
+      layer.replaceChildren();
+      if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined' || typeof Range.prototype.getClientRects !== 'function') {
+        return;
+      }
+      const layerRect = layer.getBoundingClientRect();
+      for (const rect of entries.current.flatMap((entry) => {
+        entry.rects = computeQuickChatRects(entry.range);
+        return entry.rects;
+      })) {
+        const child = document.createElement('div');
+        child.className = 'quick-chat-highlight-rect';
+        child.setAttribute('aria-hidden', 'true');
+        Object.assign(child.style, {
+          position: 'absolute',
+          left: `${rect.left - layerRect.left}px`,
+          top: `${rect.top - layerRect.top}px`,
+          width: `${rect.width}px`,
+          height: `${rect.height}px`,
+        });
+        layer.appendChild(child);
+      }
+    };
     const update = () => {
-      frame.current = null;
-      entries.current =
-        content && enabled && context
-          ? answered.flatMap((chat) => {
-              const range = reanchorQuickChat(content, chat.anchor!);
-              return range ? [{ range, chat }] : [];
-            })
-          : [];
+      if (!content || !layer || !enabled || !context) {
+        entries.current = [];
+        registerQuickChatRanges(ownerId, []);
+        layer?.replaceChildren();
+        return;
+      }
+      entries.current = answered.flatMap((chat) => {
+        const range = reanchorQuickChat(content, chat.anchor!);
+        return range ? [{ range, chat, rects: computeQuickChatRects(range) }] : [];
+      });
       registerQuickChatRanges(
         ownerId,
-        entries.current.map((entry) => entry.range),
+        entries.current.map(({ range }) => range),
       );
+      drawRects();
     };
+    const schedule = (reanchor: boolean) => {
+      if (reanchor) {
+        needsReanchor.current = true;
+      }
+      if (frame.current === null) {
+        frame.current = requestAnimationFrame(() => {
+          frame.current = null;
+          if (needsReanchor.current) {
+            needsReanchor.current = false;
+            update();
+          } else {
+            drawRects();
+          }
+        });
+      }
+    };
+    needsReanchor.current = false;
     update();
     if (!content || !enabled || !context) {
-      return;
+      return () => {
+        needsReanchor.current = false;
+        removeQuickChatRanges(ownerId);
+        layer?.replaceChildren();
+      };
     }
-    const observer = new MutationObserver(() => {
-      if (frame.current === null) {
-        frame.current = requestAnimationFrame(update);
-      }
-    });
+    const observer = new MutationObserver(() => schedule(true));
     observer.observe(content, { subtree: true, childList: true, characterData: true });
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => schedule(false));
+    resize?.observe(content);
+    const redraw = () => schedule(false);
+    window.addEventListener('resize', redraw);
+    window.addEventListener('scroll', redraw, true);
+    const move = (event: MouseEvent) => {
+      const hit = entries.current.some(({ rects }) =>
+        rects.some((rect) => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom),
+      );
+      content.style.cursor = hit ? 'pointer' : originalCursor;
+    };
+    const leave = () => {
+      content.style.cursor = originalCursor;
+    };
+    const click = (event: MouseEvent) => {
+      const hit = entries.current.find(({ rects }) =>
+        rects.some((rect) => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom),
+      );
+      if (hit && !event.ctrlKey && !event.shiftKey && !event.altKey && window.getSelection()?.isCollapsed) {
+        useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, hit.chat);
+      }
+    };
+    content.addEventListener('mousemove', move);
+    content.addEventListener('mouseleave', leave);
+    content.addEventListener('click', click);
     return () => {
       observer.disconnect();
+      resize?.disconnect();
+      window.removeEventListener('resize', redraw);
+      window.removeEventListener('scroll', redraw, true);
+      content.removeEventListener('mousemove', move);
+      content.removeEventListener('mouseleave', leave);
+      content.removeEventListener('click', click);
       if (frame.current !== null) {
         cancelAnimationFrame(frame.current);
       }
       frame.current = null;
-    };
-  });
-
-  useLayoutEffect(() => {
-    const content = contentRef.current;
-    if (!content || !enabled || !context) {
-      return;
-    }
-    originalCursor.current = content.style.cursor;
-    const clearTimers = () => {
-      if (hideTimer.current !== null) {
-        window.clearTimeout(hideTimer.current);
-      }
-      if (showTimer.current !== null) {
-        window.clearTimeout(showTimer.current);
-      }
-      hideTimer.current = null;
-      showTimer.current = null;
-    };
-    const clearHover = () => {
-      setTooltip(null);
-      hoverQuickChatRange(ownerId, null);
-      hovered.current = null;
-      content.style.cursor = originalCursor.current;
-    };
-    const hide = () => {
-      if (hideTimer.current !== null) {
-        window.clearTimeout(hideTimer.current);
-      }
-      hideTimer.current = window.setTimeout(() => {
-        clearHover();
-        clearTimers();
-      }, 150);
-    };
-    const move = (event: MouseEvent) => {
-      const entry = entries.current.find(
-        ({ range }) =>
-          typeof range.getClientRects === 'function' &&
-          [...range.getClientRects()].some(
-            (rect) => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom,
-          ),
-      );
-      if (!entry) {
-        return hide();
-      }
-      if (hovered.current === entry.chat) {
-        if (hideTimer.current !== null) {
-          window.clearTimeout(hideTimer.current);
-          hideTimer.current = null;
-        }
-        return;
-      }
-      clearTimers();
-      hovered.current = entry.chat;
-      hoverQuickChatRange(ownerId, entry.range);
-      content.style.cursor = 'pointer';
-      showTimer.current = window.setTimeout(() => {
-        const rect = [...entry.range.getClientRects()].find((item) => item.width || item.height);
-        if (rect) {
-          setTooltip({ content: entry.chat.turns.find((turn) => turn.role === 'assistant')?.content ?? '', rect });
-        }
-      }, 350);
-    };
-    const click = (event: MouseEvent) => {
-      const entry = entries.current.find(
-        ({ range }) =>
-          typeof range.getClientRects === 'function' &&
-          [...range.getClientRects()].some(
-            (rect) => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom,
-          ),
-      );
-      if (entry && !event.ctrlKey && !event.shiftKey && window.getSelection()?.isCollapsed) {
-        useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, entry.chat);
-        clearTimers();
-        clearHover();
-      }
-    };
-    content.addEventListener('mousemove', move);
-    content.addEventListener('mouseleave', hide);
-    content.addEventListener('click', click);
-    const scroll = (event: Event) => {
-      if (!tooltipRef.current?.contains(event.target as Node)) {
-        hide();
-      }
-    };
-    window.addEventListener('scroll', scroll, true);
-    return () => {
-      content.removeEventListener('mousemove', move);
-      content.removeEventListener('mouseleave', hide);
-      content.removeEventListener('click', click);
-      window.removeEventListener('scroll', scroll, true);
-      clearTimers();
-      hoverQuickChatRange(ownerId, null);
-      hovered.current = null;
-      content.style.cursor = originalCursor.current;
-    };
-  }, [answered, context, enabled, contentRef]);
-
-  useLayoutEffect(
-    () => () => {
+      needsReanchor.current = false;
+      content.style.cursor = originalCursor;
+      entries.current = [];
       removeQuickChatRanges(ownerId);
-      if (hideTimer.current !== null) {
-        window.clearTimeout(hideTimer.current);
-      }
-      if (showTimer.current !== null) {
-        window.clearTimeout(showTimer.current);
-      }
-    },
-    [],
-  );
-  return tooltip ? (
-    <QuickChatTooltip
-      content={tooltip.content}
-      rect={tooltip.rect}
-      tooltipRef={tooltipRef}
-      onMouseEnter={() => {
-        if (hideTimer.current !== null) {
-          window.clearTimeout(hideTimer.current);
-        }
-      }}
-      onMouseLeave={() => {
-        if (hideTimer.current !== null) {
-          window.clearTimeout(hideTimer.current);
-        }
-        hideTimer.current = window.setTimeout(() => {
-          setTooltip(null);
-          hoverQuickChatRange(ownerId, null);
-          hovered.current = null;
-          const content = contentRef.current;
-          if (content) {
-            content.style.setProperty('cursor', originalCursor.current);
-          }
-        }, 150);
-      }}
-    />
-  ) : null;
+      layer?.replaceChildren();
+    };
+  }, [answered, context, enabled, contentRef, layerRef]);
 };

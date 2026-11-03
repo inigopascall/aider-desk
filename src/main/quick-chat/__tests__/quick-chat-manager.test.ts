@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { ToolApprovalState, type AgentProfile, type ContextMessage, type SettingsData, type TaskData } from '@common/types';
+import { DefaultTaskState, ToolApprovalState, type AgentProfile, type ContextMessage, type QuickChat, type SettingsData, type TaskData } from '@common/types';
 
 import { QuickChatError, QuickChatManager, type QuickChatTask, type QuickChatManagerDependencies } from '../quick-chat-manager';
 import { QUICK_CHAT_SYSTEM_PROMPT, buildExplainTurn } from '../quick-chat-context';
-import { getQuickChatsPath } from '../quick-chat-store';
+import { getQuickChatsPath, updateQuickChats } from '../quick-chat-store';
+
+import logger from '@/logger';
 
 vi.mock('@/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
@@ -22,6 +24,8 @@ let manager: QuickChatManager;
 
 class FakeTask implements QuickChatTask {
   task = { id: 'task-1', projectDir: '', costs: { total: 42 } } as unknown as TaskData;
+  isPromptRunning = vi.fn(() => false);
+  replaceContextMessages = vi.fn<(messages: ContextMessage[]) => Promise<void>>(async () => undefined);
   getProjectDir = vi.fn(() => root);
   getContextMessages = vi.fn(async () => [
     userContext('u', 'earlier user'),
@@ -72,6 +76,7 @@ const deps = () =>
   }) as unknown as QuickChatManagerDependencies;
 
 beforeEach(async () => {
+  vi.clearAllMocks();
   root = await mkdtemp(join(tmpdir(), 'quick-chat-'));
   task = new FakeTask();
   generate = vi.fn(async () => ({ text: 'answer', usage: {} as any, providerMetadata: { test: { ok: true } } }));
@@ -81,6 +86,166 @@ beforeEach(async () => {
 afterEach(async () => {
   manager.dispose();
   await rm(root, { recursive: true, force: true });
+});
+
+describe('QuickChatManager fold', () => {
+  const seed = async (messageId = 'c-2'): Promise<QuickChat> => {
+    const chat: QuickChat = {
+      id: 'fold-chat',
+      messageId,
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:01.000Z',
+      turns: [
+        { id: 'c-1', role: 'user', kind: 'explain', content: buildExplainTurn(anchor.text), createdAt: '2024-01-01T00:00:00.000Z' },
+        {
+          id: 'side-assistant',
+          role: 'assistant',
+          content: 'side answer',
+          model: 'test/model',
+          usage: { sentTokens: 1, receivedTokens: 2, cost: 0.03 },
+          createdAt: '2024-01-01T00:00:01.000Z',
+        },
+      ],
+    };
+    await updateQuickChats(root, 'task-1', () => ({ chats: [chat], result: undefined }));
+    return chat;
+  };
+
+  it('folds a chat into the conversation', async () => {
+    const chat = await seed();
+    const original = await task.getContextMessages();
+    const before = structuredClone(task.task);
+    await manager.fold(root, 'task-1', chat.id);
+    expect(task.replaceContextMessages).toHaveBeenCalledOnce();
+    const messages = task.replaceContextMessages.mock.calls[0][0];
+    expect(messages).toHaveLength(original.length + 2);
+    expect(messages.slice(0, 4)).toEqual(original.slice(0, 4));
+    expect(messages[4]).toMatchObject({ role: 'user', content: chat.turns[0].content, promptContext: { id: messages[4].id } });
+    expect(messages[5]).toMatchObject({ role: 'assistant', content: 'side answer', model: 'test/model' });
+    expect(messages[5].promptContext).toEqual({ id: messages[5].id });
+    expect(messages[6]).toEqual(original[4]);
+    expect(JSON.parse(await readFile(getQuickChatsPath(root, 'task-1'), 'utf8'))).toEqual({ version: 1, chats: [] });
+    expect(task.task).toEqual(before);
+    expect(saveMessage).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it.each(['prompt', 'state'] as const)('rejects while the task is busy (%s)', async (busy) => {
+    const chat = await seed();
+    if (busy === 'prompt') {
+      task.isPromptRunning.mockReturnValue(true);
+    } else {
+      task.task.state = DefaultTaskState.InProgress as never;
+    }
+    await expect(manager.fold(root, 'task-1', chat.id)).rejects.toMatchObject({
+      code: 'busy',
+      message: 'The task is busy. Fold the chat in when it has finished.',
+    });
+    expect(task.replaceContextMessages).not.toHaveBeenCalled();
+    expect((await manager.list(root, 'task-1')).map((x) => x.id)).toEqual([chat.id]);
+  });
+
+  it('rejects an unknown chat', async () => {
+    await expect(manager.fold(root, 'task-1', 'missing')).rejects.toMatchObject({ code: 'not-found', message: 'This chat was not found.' });
+    expect(task.replaceContextMessages).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing source message', async () => {
+    const chat = await seed('missing-2');
+    await expect(manager.fold(root, 'task-1', chat.id)).rejects.toMatchObject({
+      code: 'not-found',
+      message: 'The reply this chat is about is no longer in the conversation.',
+    });
+    expect(task.replaceContextMessages).not.toHaveBeenCalled();
+    expect((await manager.list(root, 'task-1')).map((x) => x.id)).toEqual([chat.id]);
+  });
+
+  it('rejects a chat without an answer', async () => {
+    const chat = await seed();
+    await updateQuickChats(root, 'task-1', () => ({ chats: [{ ...chat, turns: [chat.turns[0]] }], result: undefined }));
+    await expect(manager.fold(root, 'task-1', chat.id)).rejects.toMatchObject({
+      code: 'invalid',
+      message: 'This chat has no answer to fold in yet.',
+    });
+    expect(task.replaceContextMessages).not.toHaveBeenCalled();
+  });
+
+  it('rejects folding during a send and releases the reservation', async () => {
+    const chat = await seed();
+    let release!: (value: any) => void;
+    generate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    const pending = manager.send(root, 'task-1', { chatId: chat.id, messageId: 'c-2', text: 'follow up' });
+    await vi.waitFor(() => expect(generate).toHaveBeenCalled());
+    await expect(manager.fold(root, 'task-1', chat.id)).rejects.toMatchObject({ code: 'busy', message: 'An answer is already being written for this chat.' });
+    release({ text: 'answer', usage: {} });
+    await pending;
+    await manager.fold(root, 'task-1', chat.id);
+  });
+
+  it('rejects sends and second folds during a fold', async () => {
+    const chat = await seed();
+    let release!: () => void;
+    task.replaceContextMessages.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const pending = manager.fold(root, 'task-1', chat.id);
+    await vi.waitFor(() => expect(task.replaceContextMessages).toHaveBeenCalled());
+    await expect(manager.send(root, 'task-1', { chatId: chat.id, messageId: 'c-2', text: 'follow up' })).rejects.toMatchObject({
+      code: 'busy',
+      message: 'An answer is already being written for this chat.',
+    });
+    await expect(manager.fold(root, 'task-1', chat.id)).rejects.toMatchObject({ code: 'busy', message: 'An answer is already being written for this chat.' });
+    release();
+    await pending;
+    expect(await manager.list(root, 'task-1')).toEqual([]);
+  });
+
+  it('releases the reservation after replacement failure', async () => {
+    const chat = await seed();
+    const bytes = await readFile(getQuickChatsPath(root, 'task-1'));
+    task.replaceContextMessages.mockRejectedValueOnce(new Error('save failed'));
+    await expect(manager.fold(root, 'task-1', chat.id)).rejects.toThrow('save failed');
+    expect(await readFile(getQuickChatsPath(root, 'task-1'))).toEqual(bytes);
+    await manager.fold(root, 'task-1', chat.id);
+    expect(await manager.list(root, 'task-1')).toEqual([]);
+  });
+
+  it('rejects when the task instance is swapped and is not open', async () => {
+    const chat = await seed();
+    const originalTask = task;
+    originalTask.getContextMessages.mockImplementationOnce(async () => {
+      task = new FakeTask();
+      return [assistantContext('c', 'source')];
+    });
+    await expect(manager.fold(root, 'task-1', chat.id)).rejects.toMatchObject({ code: 'not-found', message: 'The task is not open.' });
+    expect(originalTask.replaceContextMessages).not.toHaveBeenCalled();
+    expect((await manager.list(root, 'task-1')).map((x) => x.id)).toEqual([chat.id]);
+  });
+
+  it('warns when the chat was already deleted after folding', async () => {
+    const chat = await seed();
+    task.replaceContextMessages.mockImplementationOnce(async () => {
+      const storeModule = await import('../quick-chat-store');
+      await storeModule.deleteQuickChat(root, 'task-1', chat.id);
+    });
+    await manager.fold(root, 'task-1', chat.id);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Failed to delete quick chat after folding into the conversation',
+      expect.objectContaining({
+        taskId: 'task-1',
+        chatId: chat.id,
+        error: expect.objectContaining({ code: 'not-found' }),
+      }),
+    );
+    expect(await manager.list(root, 'task-1')).toEqual([]);
+  });
 });
 
 const anchor = { text: 'selected\ntext', prefix: 'before', suffix: 'after', offset: 2 };

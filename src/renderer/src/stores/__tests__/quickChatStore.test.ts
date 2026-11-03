@@ -34,10 +34,83 @@ describe('quick chat store', () => {
     const api = createMockApi({ sendQuickChatMessage: vi.fn().mockResolvedValue(chat('c1')) });
     const anchor = { text: 'selected', prefix: 'before', suffix: 'after', offset: 2 };
     useQuickChatStore.getState().actions.startExplanation(api, '/repo', 'task', 'message-1', anchor);
-    expect(useQuickChatStore.getState().openSession).not.toBeNull();
-    await vi.waitFor(() => expect(api.sendQuickChatMessage).toHaveBeenCalled());
+    expect(api.sendQuickChatMessage).not.toHaveBeenCalled();
+    const session = useQuickChatStore.getState().openSession!;
+    await useQuickChatStore.getState().actions.send(api, session, '');
     expect(api.sendQuickChatMessage).toHaveBeenCalledWith('/repo', 'task', { messageId: 'message-1', anchor });
     expect(useQuickChatStore.getState().chatsByTask[key]).toHaveLength(1);
+  });
+
+  it('closes an unsent anchored session without sending', () => {
+    const api = createMockApi();
+    const anchor = { text: 'selected', prefix: 'before', suffix: 'after', offset: 2 };
+    useQuickChatStore.getState().actions.startExplanation(api, '/repo', 'task', 'message-1', anchor);
+    const session = useQuickChatStore.getState().openSession!;
+    useQuickChatStore.getState().actions.setDraft(session.key, 'typed');
+    useQuickChatStore.getState().actions.close();
+    expect(useQuickChatStore.getState().sessions).toEqual({});
+    expect(useQuickChatStore.getState().operations).toEqual({});
+    expect(useQuickChatStore.getState().chatsByTask).toEqual({});
+    expect(api.sendQuickChatMessage).not.toHaveBeenCalled();
+  });
+
+  it('sends a typed anchored first request exactly', async () => {
+    const api = createMockApi({ sendQuickChatMessage: vi.fn().mockResolvedValue(chat('c1')) });
+    const anchor = { text: 'selected', prefix: 'before', suffix: 'after', offset: 2 };
+    useQuickChatStore.getState().actions.startExplanation(api, '/repo', 'task', 'message-1', anchor);
+    const session = useQuickChatStore.getState().openSession!;
+    await useQuickChatStore.getState().actions.send(api, session, 'typed');
+    expect(api.sendQuickChatMessage).toHaveBeenCalledWith('/repo', 'task', { messageId: 'message-1', anchor, text: 'typed' });
+  });
+
+  it('shows an optimistic explanation turn only while a deferred send is pending', async () => {
+    const pending = deferred<QuickChat>();
+    const api = createMockApi({ sendQuickChatMessage: vi.fn().mockReturnValue(pending.promise) });
+    useQuickChatStore.getState().actions.startExplanation(api, '/repo', 'task', 'message-1', { text: 'selected', prefix: '', suffix: '', offset: 0 });
+    const session = useQuickChatStore.getState().openSession!;
+    const sending = useQuickChatStore.getState().actions.send(api, session, '');
+    expect(useQuickChatStore.getState().operations[session.key]?.optimisticTurn?.kind).toBe('explain');
+    pending.resolve(chat('c1'));
+    await sending;
+    expect(useQuickChatStore.getState().operations[session.key]?.optimisticTurn).toBeUndefined();
+  });
+
+  it('folds an answered chat without deleting it', async () => {
+    const api = createMockApi({ foldQuickChat: vi.fn().mockResolvedValue(undefined) });
+    useQuickChatStore.setState({ chatsByTask: { [key]: [chat('c1')] } });
+    useQuickChatStore.getState().actions.openChat('/repo', 'task', chat('c1'));
+    await useQuickChatStore.getState().actions.fold(api, useQuickChatStore.getState().openSession!);
+    expect(api.foldQuickChat).toHaveBeenCalled();
+    expect(useQuickChatStore.getState().chatsByTask[key]).toHaveLength(0);
+    expect(api.deleteQuickChat).not.toHaveBeenCalled();
+    expect(useQuickChatStore.getState().openSession).toBeNull();
+  });
+
+  it('retries a failed fold with a sanitized error', async () => {
+    const api = createMockApi({
+      foldQuickChat: vi.fn().mockRejectedValueOnce(new Error("Error invoking remote method 'fold': Error: failed")).mockResolvedValueOnce(undefined),
+    });
+    useQuickChatStore.setState({ chatsByTask: { [key]: [chat('c1')] } });
+    useQuickChatStore.getState().actions.openChat('/repo', 'task', chat('c1'));
+    const session = useQuickChatStore.getState().openSession!;
+    await useQuickChatStore.getState().actions.fold(api, session);
+    expect(useQuickChatStore.getState().operations[session.key]?.error).toBe('failed');
+    await useQuickChatStore.getState().actions.retry(api, session);
+    expect(api.foldQuickChat).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects folding unanswered and pending chats', async () => {
+    const api = createMockApi();
+    const unanswered = { ...chat('c1'), turns: [] };
+    useQuickChatStore.getState().actions.openChat('/repo', 'task', unanswered);
+    await expect(useQuickChatStore.getState().actions.fold(api, useQuickChatStore.getState().openSession!)).resolves.toBe(false);
+
+    useQuickChatStore.setState({ chatsByTask: { [key]: [chat('c1')] } });
+    useQuickChatStore.getState().actions.openChat('/repo', 'task', chat('c1'));
+    const session = useQuickChatStore.getState().openSession!;
+    useQuickChatStore.setState({ operations: { [session.key]: { pending: true, draft: '' } } });
+    await expect(useQuickChatStore.getState().actions.fold(api, session)).resolves.toBe(false);
+    expect(api.foldQuickChat).not.toHaveBeenCalled();
   });
 
   it('sends a general first message without anchor or chat id', async () => {
@@ -88,12 +161,12 @@ describe('quick chat store', () => {
     expect(useQuickChatStore.getState().chatsByTask[key]).toEqual([chat('c1')]);
   });
 
-  it('retries a failed automatic explanation without text and retains its draft', async () => {
+  it('retries a failed confirmed explanation without text and retains its draft', async () => {
     const anchor = { text: 'selected', prefix: '', suffix: '', offset: 0 };
     const api = createMockApi({ sendQuickChatMessage: vi.fn().mockRejectedValueOnce(new Error('failed')).mockResolvedValueOnce(chat('c1')) });
     useQuickChatStore.getState().actions.startExplanation(api, '/repo', 'task', 'message-1', anchor);
     const session = useQuickChatStore.getState().openSession!;
-    await vi.waitFor(() => expect(api.sendQuickChatMessage).toHaveBeenCalledTimes(1));
+    await useQuickChatStore.getState().actions.send(api, session, '');
     useQuickChatStore.getState().actions.setDraft(session.key, 'B');
     await useQuickChatStore.getState().actions.retry(api, session);
     expect(api.sendQuickChatMessage).toHaveBeenLastCalledWith('/repo', 'task', { messageId: 'message-1', anchor });
@@ -105,7 +178,7 @@ describe('quick chat store', () => {
     const api = createMockApi({ sendQuickChatMessage: vi.fn().mockRejectedValue(new Error('failed')) });
     useQuickChatStore.getState().actions.startExplanation(api, '/repo', 'task', 'message-1', anchor);
     const session = useQuickChatStore.getState().openSession!;
-    await vi.waitFor(() => expect(api.sendQuickChatMessage).toHaveBeenCalledTimes(1));
+    await useQuickChatStore.getState().actions.send(api, session, '');
     useQuickChatStore.getState().actions.setDraft(session.key, 'draft');
     useQuickChatStore.getState().actions.close();
     useQuickChatStore.getState().actions.resumeSession(session.key);

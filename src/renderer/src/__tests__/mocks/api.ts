@@ -203,6 +203,7 @@ export const createMockApi = (overrides: Partial<ApplicationAPI> = {}): MockedOb
     listQuickChats: vi.fn((): Promise<QuickChat[]> => Promise.resolve([])),
     sendQuickChatMessage: vi.fn((): Promise<QuickChat> => Promise.resolve({ id: 'chat-1', messageId: 'message-1', createdAt: '', updatedAt: '', turns: [] })),
     deleteQuickChat: vi.fn((): Promise<void> => Promise.resolve(undefined)),
+    foldQuickChat: vi.fn((): Promise<void> => Promise.resolve(undefined)),
 
     // Recent projects operations
     getRecentProjects: vi.fn((): Promise<string[]> => Promise.resolve([])),

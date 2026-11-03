@@ -2,17 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
+import { MdClose, MdDeleteOutline, MdSend, MdMergeType } from 'react-icons/md';
 
 import { QuickChatMarkdown } from './QuickChatMarkdown';
 import { QuickChatPassage } from './QuickChatPassage';
+import { QuickChatIconButton } from './QuickChatIconButton';
 
 import type { QuickChat, QuickChatTurn } from '@common/types';
 
-import { useApi } from '@/contexts/ApiContext';
-import { useQuickChatStore, QuickChatSession } from '@/stores/quickChatStore';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { useApi } from '@/contexts/ApiContext';
+import { useQuickChatStore, type QuickChatOperation, QuickChatSession } from '@/stores/quickChatStore';
 
-type Props = { session: QuickChatSession; chat?: QuickChat; operation?: { pending: boolean; error?: string; draft: string } };
+type Props = { session: QuickChatSession; chat?: QuickChat; operation?: QuickChatOperation };
 
 export const QuickChatPanel = ({ session, chat, operation }: Props) => {
   const { t } = useTranslation();
@@ -20,49 +22,63 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
   const ref = useRef<HTMLTextAreaElement>(null);
   const turnsRef = useRef<HTMLDivElement>(null);
   const actions = useQuickChatStore((state) => state.actions);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<null | 'delete' | 'fold'>(null);
   const pending = operation?.pending ?? false;
-  const turns = chat?.turns ?? [];
+  const turns = [...(chat?.turns ?? []), ...(operation?.optimisticTurn ? [operation.optimisticTurn] : [])];
   const assistant = [...turns].reverse().find((turn) => turn.role === 'assistant');
+  const pendingInitial = !session.chatId && !!session.anchor && !pending && !operation?.request;
 
   useEffect(() => {
     if (!confirm) {
       ref.current?.focus();
     }
   }, [confirm]);
+
   useEffect(() => {
     turnsRef.current?.scrollTo?.(0, turnsRef.current.scrollHeight);
   }, [turns.length, pending]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') {
         return;
       }
+
       event.preventDefault();
       event.stopPropagation();
+
       if (confirm) {
-        setConfirm(false);
+        setConfirm(null);
       } else {
         actions.close();
       }
     };
+
     document.addEventListener('keydown', onKey, true);
+
     return () => document.removeEventListener('keydown', onKey, true);
   }, [confirm, actions]);
 
-  const send = () => {
-    const text = operation?.draft.trim();
-    if (text && !pending) {
-      void actions.send(api, session, text);
+  const send = (text = operation?.draft.trim() ?? '') => {
+    if ((!text && !pendingInitial) || pending) {
+      return;
     }
+
+    void actions.send(api, session, text);
   };
+
+  const confirmAction = () => {
+    const promise = confirm === 'delete' ? actions.remove(api, session) : actions.fold(api, session);
+    void promise.then(() => setConfirm(null));
+  };
+
   const body = (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 text-text-primary backdrop-blur-sm">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t('quickChat.title')}
-        className="flex h-[80vh] max-h-[80vh] w-[640px] max-w-[94vw] flex-col rounded-xl border border-bg-tertiary-strong bg-bg-secondary-light-strongest shadow-2xl"
+        className="flex h-[80vh] max-h-[80vh] w-[calc(1008px_+_2.2rem)] max-w-[94vw] flex-col rounded-xl border border-bg-tertiary-strong bg-bg-secondary-light-strongest shadow-2xl"
       >
         <header className="flex items-center justify-between border-b border-bg-tertiary-strong px-4 py-3">
           <h2 className="font-medium">
@@ -70,22 +86,44 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
             {assistant?.model ? ` · ${assistant.model}` : ''}
           </h2>
           <div className="flex gap-2">
-            <button type="button" disabled={!session.chatId || pending} onClick={() => setConfirm(true)}>
-              {t('quickChat.delete')}
-            </button>
-            <button type="button" onClick={actions.close}>
-              {t('quickChat.close')}
-            </button>
+            <QuickChatIconButton
+              label={t('quickChat.delete')}
+              disabled={!session.chatId || pending}
+              onClick={() => setConfirm('delete')}
+              icon={<MdDeleteOutline className="h-4 w-4" />}
+            />
+            <QuickChatIconButton
+              label={t('quickChat.fold')}
+              disabled={!session.chatId || pending || !assistant}
+              onClick={() => setConfirm('fold')}
+              icon={<MdMergeType className="h-4 w-4" />}
+            />
+            <QuickChatIconButton label={t('quickChat.close')} onClick={actions.close} icon={<MdClose className="h-4 w-4" />} />
           </div>
         </header>
-        <div ref={turnsRef} className="flex-1 space-y-3 overflow-y-auto p-4">
+        <div
+          ref={turnsRef}
+          className="flex-1 space-y-3 overflow-y-auto scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth p-4 text-xs"
+        >
           {(chat?.anchor || session.anchor) && <QuickChatPassage text={(chat?.anchor || session.anchor)!.text} />}
-          {turns.map((turn: QuickChatTurn) => (
-            <div key={turn.id} className={turn.role === 'user' ? 'whitespace-pre-wrap' : ''}>
-              {turn.kind === 'explain' ? t('quickChat.explain') : turn.role === 'assistant' ? <QuickChatMarkdown content={turn.content} /> : turn.content}
-              {turn.truncated && <div className="text-xs text-text-muted">{t('quickChat.truncated')}</div>}
-            </div>
-          ))}
+          {pendingInitial && (
+            <button type="button" onClick={() => send('')}>
+              {t('quickChat.explain')}
+            </button>
+          )}
+          {turns.map((turn: QuickChatTurn, index) => {
+            const explain = turn.role === 'assistant' && turns[index - 1]?.role === 'user' && turns[index - 1]?.kind === 'explain';
+
+            return (
+              <div
+                key={turn.id}
+                className={turn.role === 'user' ? 'whitespace-pre-wrap font-bold' : explain ? 'text-warning-light [&_p]:text-sm [&_li]:text-sm' : ''}
+              >
+                {turn.kind === 'explain' ? t('quickChat.explain') : turn.role === 'assistant' ? <QuickChatMarkdown content={turn.content} /> : turn.content}
+                {turn.truncated && <div className="text-xs text-text-muted">{t('quickChat.truncated')}</div>}
+              </div>
+            );
+          })}
           {pending && <div role="status">{t('quickChat.thinking')}</div>}
           {operation?.error && (
             <div role="alert">
@@ -109,33 +147,42 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
                 send();
               }
             }}
-            className="min-h-16 flex-1 resize-none border border-border-dark-light bg-bg-primary p-2 text-text-primary"
+            className="min-h-16 flex-1 resize-none border border-border-dark-light bg-bg-primary p-2 text-xs placeholder:text-xs text-text-primary scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth"
           />
-          <button type="button" disabled={pending || !operation?.draft.trim()} onClick={send}>
-            {t('quickChat.send')}
-          </button>
+          <QuickChatIconButton
+            label={t('quickChat.send')}
+            disabled={pending || (!pendingInitial && !operation?.draft.trim())}
+            onClick={() => send()}
+            icon={<MdSend className="h-4 w-4" />}
+          />
         </div>
       </div>
     </div>
   );
+
   return createPortal(
     <>
       {!confirm && (
-        <FocusTrap focusTrapOptions={{ fallbackFocus: () => ref.current!, returnFocusOnDeactivate: true, escapeDeactivates: false, allowOutsideClick: true }}>
+        <FocusTrap
+          focusTrapOptions={{
+            fallbackFocus: () => ref.current!,
+            returnFocusOnDeactivate: true,
+            escapeDeactivates: false,
+            allowOutsideClick: true,
+          }}
+        >
           {body}
         </FocusTrap>
       )}
       {confirm && (
         <ConfirmDialog
-          title={t('quickChat.deleteTitle')}
-          onConfirm={() => {
-            void actions.remove(api, session).then(() => setConfirm(false));
-          }}
-          onCancel={() => setConfirm(false)}
-          confirmButtonText={t('common.confirm')}
+          title={t(confirm === 'delete' ? 'quickChat.deleteTitle' : 'quickChat.foldTitle')}
+          onConfirm={confirmAction}
+          onCancel={() => setConfirm(null)}
+          confirmButtonText={t(confirm === 'delete' ? 'common.confirm' : 'quickChat.fold')}
           cancelButtonText={t('common.cancel')}
         >
-          {t('quickChat.deleteConfirm')}
+          {t(confirm === 'delete' ? 'quickChat.deleteConfirm' : 'quickChat.foldConfirm')}
         </ConfirmDialog>
       )}
     </>,

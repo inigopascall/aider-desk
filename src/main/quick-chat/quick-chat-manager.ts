@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { generateText, type LanguageModelUsage, type ModelMessage } from 'ai';
-import { ToolApprovalState, getQuickChatSettings } from '@common/types';
+import { DefaultTaskState, ToolApprovalState, getQuickChatSettings } from '@common/types';
 import { compareBaseDirs, extractProviderModel } from '@common/utils';
 
 import {
@@ -11,6 +11,8 @@ import {
   buildExplainTurn,
   resolveQuickChatModel,
   resolveStoredMessageId,
+  findFoldInsertionIndex,
+  buildFoldedMessages,
 } from './quick-chat-context';
 import { deleteQuickChat, readQuickChats, updateQuickChats } from './quick-chat-store';
 import { QuickChatError } from './errors';
@@ -24,11 +26,14 @@ import type { Task } from '@/task/task';
 
 import { prepareMessagesForModel } from '@/agent/message-preparation';
 import { sanitizeMessagesForModel } from '@/agent/message-sanitizer';
+import logger from '@/logger';
 
 export interface QuickChatTask {
   task: Task['task'];
   getProjectDir(): string;
   getContextMessages(): Promise<ContextMessage[]>;
+  replaceContextMessages(messages: ContextMessage[]): Promise<void>;
+  isPromptRunning(): boolean;
   getContextMessagesUpTo(id: string): Promise<ContextMessage[]>;
   getTaskAgentProfile(): Promise<AgentProfile | null>;
   getContextFileMessages(profile: AgentProfile, modelId: string): Promise<ModelMessage[]>;
@@ -92,6 +97,52 @@ export class QuickChatManager {
   async delete(projectDir: string, taskId: string, chatId: string): Promise<void> {
     const task = this.requireTask(projectDir, taskId);
     return deleteQuickChat(task.getProjectDir(), taskId, chatId);
+  }
+
+  async fold(projectDir: string, taskId: string, chatId: string): Promise<void> {
+    const task = this.requireTask(projectDir, taskId);
+    const canonicalProjectDir = task.getProjectDir();
+    const key = JSON.stringify([canonicalProjectDir, taskId, ['chat', chatId]]);
+    if (this.inFlight.has(key)) {
+      throw new QuickChatError('busy', 'An answer is already being written for this chat.');
+    }
+    this.inFlight.add(key);
+    try {
+      const chats = await readQuickChats(canonicalProjectDir, taskId);
+      const chat = chats.find((item) => item.id === chatId);
+      if (!chat) {
+        throw new QuickChatError('not-found', 'This chat was not found.');
+      }
+      if (!chat.turns.some((turn) => turn.role === 'assistant')) {
+        throw new QuickChatError('invalid', 'This chat has no answer to fold in yet.');
+      }
+      if (task.isPromptRunning() || task.task.state === DefaultTaskState.InProgress) {
+        throw new QuickChatError('busy', 'The task is busy. Fold the chat in when it has finished.');
+      }
+      const messages = await task.getContextMessages();
+      const storedId = resolveStoredMessageId(chat.messageId, messages);
+      if (!storedId) {
+        throw new QuickChatError('not-found', 'The reply this chat is about is no longer in the conversation.');
+      }
+      const index = findFoldInsertionIndex(messages, storedId);
+      const folded = buildFoldedMessages(chat);
+      if (this.requireTask(canonicalProjectDir, taskId) !== task) {
+        throw new QuickChatError('not-found', 'The task is not open.');
+      }
+      await task.replaceContextMessages([...messages.slice(0, index), ...folded, ...messages.slice(index)]);
+      try {
+        await deleteQuickChat(canonicalProjectDir, taskId, chatId);
+      } catch (error) {
+        logger.warn('Failed to delete quick chat after folding into the conversation', {
+          projectDir: canonicalProjectDir,
+          taskId,
+          chatId,
+          error,
+        });
+      }
+    } finally {
+      this.inFlight.delete(key);
+    }
   }
 
   async send(projectDir: string, taskId: string, request: QuickChatSendRequest): Promise<QuickChat> {

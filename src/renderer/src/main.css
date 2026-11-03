@@ -69,6 +69,7 @@
 :root {
   --font-family: Sono;
   --font-size: 16px;
+  --quick-chat-highlight: #d580ff;
 }
 
 body {
@@ -194,6 +195,12 @@ code {
 .quote-selection-source ::selection {
   color: #101400;
   background-color: #c6ff00;
+}
+
+.explain-selection-source::selection,
+.explain-selection-source ::selection {
+  color: #000;
+  background-color: var(--quick-chat-highlight);
 }
 
 .quote-selection-fade {
@@ -446,9 +453,23 @@ body.disable-css-streaming-animations
 }
 
 ::highlight(quick-chat) {
-  background-color: color-mix(in srgb, var(--color-info) 20%, transparent);
+  background-color: var(--quick-chat-highlight);
+  color: #000;
 }
 
-::highlight(quick-chat-hover) {
-  background-color: color-mix(in srgb, var(--color-info) 38%, transparent);
+.explain-selection-fade .quote-selection-fade-rect {
+  background-color: var(--quick-chat-highlight);
+}
+
+.quick-chat-highlight-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.quick-chat-highlight-rect {
+  position: absolute;
+  border-radius: 0.2rem;
+  background-color: var(--quick-chat-highlight);
 }

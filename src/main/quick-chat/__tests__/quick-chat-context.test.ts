@@ -8,10 +8,12 @@ import {
   flattenConversation,
   fitQuickChatContext,
   resolveQuickChatModel,
+  buildFoldedMessages,
+  findFoldInsertionIndex,
 } from '../quick-chat-context';
 import { QuickChatError } from '../errors';
 
-import type { ContextMessage, SettingsData } from '@common/types';
+import type { ContextMessage, SettingsData, QuickChat } from '@common/types';
 
 const message = (id: string, role: ContextMessage['role'], content: ContextMessage['content']): ContextMessage => ({ id, role, content }) as ContextMessage;
 
@@ -207,4 +209,70 @@ describe('quick-chat context', () => {
 
   it('throws the exact no-model error', () =>
     expect(() => resolveQuickChatModel(settings({}), null)).toThrow('No model is available for quick chats. Choose one in Settings → Tasks → Quick chat.'));
+});
+
+describe('fold helpers', () => {
+  const messages = [
+    message('u', 'user', 'question'),
+    message('a', 'assistant', [{ type: 'tool-call', toolCallId: 'c', toolName: 'x', input: {} }]),
+    message('r', 'tool', [{ type: 'tool-result', toolCallId: 'c', toolName: 'x', output: { type: 'text', value: 'result' } }]),
+    message('b', 'assistant', 'final'),
+    message('next', 'user', 'next'),
+    message('end', 'assistant', 'end'),
+  ];
+
+  it('skips tool and assistant messages until the next user message', () => {
+    expect(findFoldInsertionIndex(messages, 'a')).toBe(4);
+  });
+
+  it('inserts at the end when the source is in the last turn', () => {
+    expect(findFoldInsertionIndex(messages.slice(0, 4), 'a')).toBe(4);
+  });
+
+  it('inserts at the end when the source is the last message', () => {
+    expect(findFoldInsertionIndex(messages.slice(0, 2), 'a')).toBe(2);
+  });
+
+  it('rejects a missing source', () => {
+    expect(() => findFoldInsertionIndex(messages, 'missing')).toThrow('The reply this chat is about is no longer in the conversation.');
+  });
+
+  it('preserves turns verbatim with fresh identities and no duplicated usage', () => {
+    const chat: QuickChat = {
+      id: 'chat',
+      messageId: 'a',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:03.000Z',
+      turns: [
+        { id: 'u1', role: 'user', kind: 'explain', content: buildExplainTurn('line\n\nquoted'), createdAt: '2024-01-01T00:00:00.000Z' },
+        {
+          id: 'a1',
+          role: 'assistant',
+          content: ' answer\n ',
+          model: 'test/one',
+          usage: { sentTokens: 1, receivedTokens: 2, cost: 3 },
+          truncated: true,
+          createdAt: '2024-01-01T00:00:01.000Z',
+        },
+        { id: 'u2', role: 'user', content: '  follow up  ', createdAt: '2024-01-01T00:00:02.000Z' },
+        { id: 'a2', role: 'assistant', content: 'last', model: 'test/two', createdAt: '2024-01-01T00:00:03.000Z' },
+      ],
+    };
+    const before = structuredClone(chat);
+    const folded = buildFoldedMessages(chat);
+    expect(folded.map(({ role, content }) => ({ role, content }))).toEqual(chat.turns.map(({ role, content }) => ({ role, content })));
+    expect(folded.map((item) => item.timestamp)).toEqual(chat.turns.map((turn) => Date.parse(turn.createdAt)));
+    expect(folded.filter((item) => item.role === 'assistant').map((item) => item.model)).toEqual(['test/one', 'test/two']);
+    expect(new Set(folded.map((item) => item.id)).size).toBe(4);
+    for (const item of folded) {
+      expect(item.promptContext).toEqual({ id: item.id });
+      expect(item.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+      expect(chat.turns.map((turn) => turn.id)).not.toContain(item.id);
+      for (const field of ['usageReport', 'usage', 'kind', 'truncated']) {
+        expect(item).not.toHaveProperty(field);
+      }
+    }
+    expect(chat).toEqual(before);
+    expect(buildFoldedMessages(chat).map((item) => item.id)).not.toEqual(folded.map((item) => item.id));
+  });
 });

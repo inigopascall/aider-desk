@@ -248,6 +248,7 @@ const api: ApplicationAPI = {
   listQuickChats: (baseDir, taskId) => ipcRenderer.invoke('quick-chat-list', baseDir, taskId),
   sendQuickChatMessage: (baseDir, taskId, request) => ipcRenderer.invoke('quick-chat-send', baseDir, taskId, request),
   deleteQuickChat: (baseDir, taskId, chatId) => ipcRenderer.invoke('quick-chat-delete', baseDir, taskId, chatId),
+  foldQuickChat: (baseDir, taskId, chatId) => ipcRenderer.invoke('quick-chat-fold', baseDir, taskId, chatId),
   getRecentProjects: () => ipcRenderer.invoke('get-recent-projects'),
   addRecentProject: (baseDir) => ipcRenderer.invoke('add-recent-project', baseDir),
   removeRecentProject: (baseDir) => ipcRenderer.invoke('remove-recent-project', baseDir),

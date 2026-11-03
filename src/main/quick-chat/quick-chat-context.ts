@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
+
 import { getQuickChatSettings, getTaskNavigationSettings } from '@common/types';
 
 import { QuickChatError } from './errors';
 
 import type { ModelMessage } from 'ai';
-import type { AgentProfile, ContextMessage, SettingsData } from '@common/types';
+import type { AgentProfile, ContextMessage, QuickChat, SettingsData } from '@common/types';
 
 import { estimateMessageTokens } from '@/agent/utils';
 
@@ -39,6 +41,28 @@ export const resolveStoredMessageId = (messageId: string, messages: ContextMessa
   const candidates = [messageId, withoutDuplicate, withoutDuplicate.replace(/-\d{1,3}$/, '')];
   return candidates.find((candidate) => messages.some((message) => message.id === candidate));
 };
+
+export const findFoldInsertionIndex = (messages: ContextMessage[], storedId: string): number => {
+  const sourceIndex = messages.findIndex((message) => message.id === storedId);
+  if (sourceIndex === -1) {
+    throw new QuickChatError('not-found', 'The reply this chat is about is no longer in the conversation.');
+  }
+  // Insert after the complete agent turn to preserve tool-call/result pairs.
+  const userIndex = messages.findIndex((message, index) => index > sourceIndex && message.role === 'user');
+  return userIndex === -1 ? messages.length : userIndex;
+};
+
+export const buildFoldedMessages = (chat: QuickChat): ContextMessage[] =>
+  chat.turns.map((turn) => {
+    const id = randomUUID();
+    const common = {
+      id,
+      content: turn.content,
+      promptContext: { id },
+      timestamp: Date.parse(turn.createdAt),
+    };
+    return turn.role === 'user' ? { ...common, role: 'user' } : { ...common, role: 'assistant', model: turn.model };
+  });
 
 const renderOutput = (output: unknown): string => {
   if (!output || typeof output !== 'object') {

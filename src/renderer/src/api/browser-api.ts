@@ -976,6 +976,9 @@ export class BrowserApi implements ApplicationAPI {
   async deleteQuickChat(baseDir: string, taskId: string, chatId: string): Promise<void> {
     await this.post('/quick-chat/delete', { projectDir: baseDir, taskId, chatId });
   }
+  async foldQuickChat(baseDir: string, taskId: string, chatId: string): Promise<void> {
+    await this.post('/quick-chat/fold', { projectDir: baseDir, taskId, chatId });
+  }
 
   getRecentProjects(): Promise<string[]> {
     return this.get('/settings/recent-projects');

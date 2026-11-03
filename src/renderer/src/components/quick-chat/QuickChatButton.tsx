@@ -30,16 +30,14 @@ export const QuickChatButton = ({ messageId }: { messageId: string }) => {
           session.anchor &&
           (() => {
             const op = operations[session.key];
-            return op?.pending || op?.error || op?.draft;
+            return !!(op?.request || op?.pending);
           })(),
       ),
     [context, messageId, operations, sessions],
   );
   const actions = useQuickChatStore((state) => state.actions);
-
   const close = () => setOpen(false);
   useClickOutside([buttonRef, menuRef], close, open);
-
   useEffect(() => {
     if (!open) {
       return;
@@ -53,7 +51,6 @@ export const QuickChatButton = ({ messageId }: { messageId: string }) => {
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [open]);
-
   if (!context) {
     return null;
   }
@@ -75,7 +72,6 @@ export const QuickChatButton = ({ messageId }: { messageId: string }) => {
     });
     setOpen(true);
   };
-
   return (
     <>
       <button
@@ -85,16 +81,17 @@ export const QuickChatButton = ({ messageId }: { messageId: string }) => {
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={taskChats.length === 0 && recoverableSessions.length === 0 ? startGeneral : toggle}
+        className="inline-flex items-center gap-1 transition-colors text-text-dark hover:text-text-primary"
       >
         <MdOutlineChatBubbleOutline className="h-4 w-4" />
-        {taskChats.length > 0 && <span>{taskChats.length}</span>}
+        {taskChats.length > 0 && <span className="text-2xs">{taskChats.length}</span>}
       </button>
       {open &&
         createPortal(
           <div
             ref={menuRef}
             role="menu"
-            className="fixed z-50 max-h-64 overflow-auto bg-bg-secondary-light text-text-primary"
+            className="fixed z-50 max-h-64 overflow-auto scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth bg-bg-secondary-light text-text-primary text-xs"
             style={{ bottom: position.bottom, right: position.right, width: 'min(320px, calc(100vw - 16px))' }}
           >
             {recoverableSessions.map((session) => (

@@ -1,8 +1,8 @@
-import { ResponseMessage, getWorkflowColor } from '@common/types';
 import { clsx } from 'clsx';
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { LuWorkflow } from 'react-icons/lu';
 import { RiRobot2Line } from 'react-icons/ri';
+import { ResponseMessage, getWorkflowColor } from '@common/types';
 
 import { useQuickChat } from '../quick-chat/context';
 import { captureQuickChatAnchor } from '../quick-chat/anchors';
@@ -13,7 +13,7 @@ import { MessageBar } from './MessageBar';
 import { useParsedContent } from '@/hooks/useParsedContent';
 import { useQuickChatStore } from '@/stores/quickChatStore';
 
-const flashQuoteSelection = (range: Range) => {
+const flashQuoteSelection = (range: Range, explain = false) => {
   if (!range.getClientRects) {
     return;
   }
@@ -24,7 +24,7 @@ const flashQuoteSelection = (range: Range) => {
   }
 
   const overlay = document.createElement('div');
-  overlay.className = 'quote-selection-fade';
+  overlay.className = `quote-selection-fade${explain ? ' explain-selection-fade' : ''}`;
   overlay.setAttribute('aria-hidden', 'true');
 
   rects.forEach((rect) => {
@@ -71,10 +71,11 @@ export const ResponseMessageBlock = ({
   onQuoteSelection,
 }: Props) => {
   const contentRef = useRef<HTMLDivElement>(null);
+  const highlightLayerRef = useRef<HTMLDivElement>(null);
+  const suppressAltRelease = useRef(false);
   const quickChat = useQuickChat();
   const [selectionMode, setSelectionMode] = useState<'quote' | 'explain' | null>(null);
-  const isQuoteSelecting = selectionMode !== null;
-  const quickChatHighlights = useQuickChatHighlights(contentRef, message.id, message.finished === true);
+  useQuickChatHighlights(contentRef, message.id, message.finished === true, highlightLayerRef);
   const baseClasses = 'rounded-md max-w-full text-xs bg-bg-secondary text-text-primary';
 
   const workflowMeta = message.promptContext?.workflow;
@@ -82,17 +83,27 @@ export const ResponseMessageBlock = ({
   const parsedContent = useParsedContent(baseDir, message.content, allFiles, renderMarkdown, showThinking, message.reasoning);
 
   const handleMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !event.ctrlKey) {
+    if (event.button !== 0) {
       return;
     }
-    if (event.shiftKey) {
-      if (quickChat && message.finished === true) {
-        setSelectionMode('explain');
-      }
-    } else if (onQuoteSelection) {
+    if (event.ctrlKey && onQuoteSelection) {
       setSelectionMode('quote');
+    } else if (event.altKey && !event.ctrlKey && quickChat && message.finished === true) {
+      setSelectionMode('explain');
+      suppressAltRelease.current = true;
     }
   };
+
+  useEffect(() => {
+    const handleAltKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Alt' && suppressAltRelease.current) {
+        event.preventDefault();
+        suppressAltRelease.current = false;
+      }
+    };
+    window.addEventListener('keyup', handleAltKeyUp, true);
+    return () => window.removeEventListener('keyup', handleAltKeyUp, true);
+  }, []);
 
   useEffect(() => {
     if (!selectionMode) {
@@ -103,7 +114,7 @@ export const ResponseMessageBlock = ({
     const handleMouseUp = (event: globalThis.MouseEvent) => {
       const mode = selectionMode;
       setSelectionMode(null);
-      if (!event.ctrlKey || !mode) {
+      if ((mode === 'quote' && !event.ctrlKey) || (mode === 'explain' && (!event.altKey || event.ctrlKey)) || !mode) {
         return;
       }
 
@@ -131,13 +142,13 @@ export const ResponseMessageBlock = ({
         if (!anchor) {
           return;
         }
-        flashQuoteSelection(range);
+        flashQuoteSelection(range, true);
         selection.removeAllRanges();
         useQuickChatStore.getState().actions.startExplanation(quickChat.api, quickChat.baseDir, quickChat.taskId, message.id, anchor);
       }
     };
     const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.key === 'Control') {
+      if (event.key === 'Control' || (event.key === 'Alt' && selectionMode === 'explain')) {
         cancel();
       }
     };
@@ -160,7 +171,7 @@ export const ResponseMessageBlock = ({
   }, [selectionMode, onQuoteSelection, quickChat, message.id, message.finished]);
 
   if (!parsedContent || (Array.isArray(parsedContent) && parsedContent.length === 0)) {
-    return quickChatHighlights;
+    return null;
   }
 
   return (
@@ -181,13 +192,25 @@ export const ResponseMessageBlock = ({
             <RiRobot2Line className="text-text-muted w-4 h-4" />
           )}
         </div>
-        <div
-          ref={contentRef}
-          onMouseDown={handleMouseDown}
-          data-response-content
-          className={clsx('flex-grow-1 w-full overflow-hidden', isQuoteSelecting && 'quote-selection-source')}
-        >
-          {parsedContent}
+        <div className="relative isolate min-w-0 w-full">
+          <div ref={highlightLayerRef} aria-hidden className="quick-chat-highlight-layer" />
+          <div
+            ref={contentRef}
+            onMouseDown={handleMouseDown}
+            onClickCapture={(event) => {
+              if (event.altKey && quickChat && message.finished === true && event.target instanceof Element && event.target.closest('a')) {
+                event.preventDefault();
+              }
+            }}
+            data-response-content
+            className={clsx(
+              'flex-grow-1 w-full overflow-hidden',
+              selectionMode === 'quote' && 'quote-selection-source',
+              selectionMode === 'explain' && 'explain-selection-source',
+            )}
+          >
+            {parsedContent}
+          </div>
         </div>
       </div>
       {!hideMessageBar && (
@@ -201,7 +224,6 @@ export const ResponseMessageBlock = ({
           showActivityIndicator={showActivityIndicator}
         />
       )}
-      {quickChatHighlights}
     </div>
   );
 };

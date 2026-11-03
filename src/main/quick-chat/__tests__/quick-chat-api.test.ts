@@ -8,7 +8,12 @@ vi.mock('../instance', () => ({ getQuickChatManager: getManager }));
 
 const routes = new Map<string, any>();
 const router = { post: (path: string, handler: any) => routes.set(path, handler) } as any;
-const manager = { send: vi.fn(async () => ({ id: 'chat' })), list: vi.fn(async () => []), delete: vi.fn(async () => undefined) };
+const manager = {
+  send: vi.fn(async () => ({ id: 'chat' })),
+  list: vi.fn(async () => []),
+  delete: vi.fn(async () => undefined),
+  fold: vi.fn(async () => undefined),
+};
 const invoke = async (path: string, body: unknown) => {
   const response = {
     status: vi.fn(function (this: any) {
@@ -71,5 +76,43 @@ describe('QuickChatApi', () => {
     const response = await invoke('/quick-chat/send', { projectDir: '/p', taskId: 't', request: { messageId: 'm', text: 'x' } });
     expect(response.status).toHaveBeenCalledWith(500);
     spy.mockRestore();
+  });
+});
+
+describe('QuickChatApi fold', () => {
+  it('folds a valid request', async () => {
+    const response = await invoke('/quick-chat/fold', { projectDir: '/p', taskId: 't', chatId: 'c' });
+    expect(response.status).toHaveBeenCalledWith(200);
+    expect(response.json).toHaveBeenCalledWith({ ok: true });
+    expect(manager.fold).toHaveBeenCalledWith('/p', 't', 'c');
+  });
+
+  it.each([
+    {},
+    { projectDir: '', taskId: 't', chatId: 'c' },
+    { projectDir: '/p', taskId: '', chatId: 'c' },
+    { projectDir: '/p', taskId: 't', chatId: '' },
+    { projectDir: '/p', taskId: 't', chatId: 4 },
+  ])('rejects invalid body %j', async (body) => {
+    const response = await invoke('/quick-chat/fold', body);
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(manager.fold).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['not-found', 404],
+    ['busy', 409],
+    ['invalid', 422],
+  ] as const)('maps %s errors', async (code, status) => {
+    manager.fold.mockRejectedValueOnce(new QuickChatError(code as any, 'fold failed'));
+    const response = await invoke('/quick-chat/fold', { projectDir: '/p', taskId: 't', chatId: 'c' });
+    expect(response.status).toHaveBeenCalledWith(status);
+    expect(response.json).toHaveBeenCalledWith({ error: 'fold failed', details: 'fold failed' });
+  });
+
+  it('returns 503 when the manager is missing', async () => {
+    getManager.mockReturnValue(null);
+    const response = await invoke('/quick-chat/fold', { projectDir: '/p', taskId: 't', chatId: 'c' });
+    expect(response.status).toHaveBeenCalledWith(503);
   });
 });
