@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
-import { MdClose, MdDeleteOutline, MdSend, MdMergeType } from 'react-icons/md';
+import { MdClose, MdDeleteOutline, MdSend, MdMergeType, MdCallSplit } from 'react-icons/md';
 
-import { QuickChatMarkdown } from './QuickChatMarkdown';
+import { QuickChatTurnMessage } from './QuickChatTurnMessage';
 import { QuickChatPassage } from './QuickChatPassage';
 import { QuickChatIconButton } from './QuickChatIconButton';
 
@@ -22,7 +22,7 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
   const ref = useRef<HTMLTextAreaElement>(null);
   const turnsRef = useRef<HTMLDivElement>(null);
   const actions = useQuickChatStore((state) => state.actions);
-  const [confirm, setConfirm] = useState<null | 'delete' | 'fold'>(null);
+  const [confirm, setConfirm] = useState<null | 'delete' | 'fold' | 'fork'>(null);
   const pending = operation?.pending ?? false;
   const turns = [...(chat?.turns ?? []), ...(operation?.optimisticTurn ? [operation.optimisticTurn] : [])];
   const assistant = [...turns].reverse().find((turn) => turn.role === 'assistant');
@@ -68,7 +68,7 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
   };
 
   const confirmAction = () => {
-    const promise = confirm === 'delete' ? actions.remove(api, session) : actions.fold(api, session);
+    const promise = confirm === 'delete' ? actions.remove(api, session) : confirm === 'fork' ? actions.fork(api, session) : actions.fold(api, session);
     void promise.then(() => setConfirm(null));
   };
 
@@ -78,7 +78,7 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
         role="dialog"
         aria-modal="true"
         aria-label={t('quickChat.title')}
-        className="flex h-[80vh] max-h-[80vh] w-[calc(1008px_+_2.2rem)] max-w-[94vw] flex-col rounded-xl border border-bg-tertiary-strong bg-bg-secondary-light-strongest shadow-2xl"
+        className="flex h-[80vh] max-h-[80vh] w-[calc(1109px_+_2.42rem)] max-w-[94vw] flex-col rounded-xl border border-bg-tertiary-strong bg-bg-secondary-light-strongest shadow-2xl"
       >
         <header className="flex items-center justify-between border-b border-bg-tertiary-strong px-4 py-3">
           <h2 className="font-medium">
@@ -91,6 +91,12 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
               disabled={!session.chatId || pending}
               onClick={() => setConfirm('delete')}
               icon={<MdDeleteOutline className="h-4 w-4" />}
+            />
+            <QuickChatIconButton
+              label={t('quickChat.fork')}
+              disabled={!session.chatId || pending || !assistant}
+              onClick={() => setConfirm('fork')}
+              icon={<MdCallSplit className="h-4 w-4" />}
             />
             <QuickChatIconButton
               label={t('quickChat.fold')}
@@ -114,17 +120,10 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
           {turns.map((turn: QuickChatTurn, index) => {
             const explain = turn.role === 'assistant' && turns[index - 1]?.role === 'user' && turns[index - 1]?.kind === 'explain';
 
-            return (
-              <div
-                key={turn.id}
-                className={turn.role === 'user' ? 'whitespace-pre-wrap font-bold' : explain ? 'text-warning-light [&_p]:text-sm [&_li]:text-sm' : ''}
-              >
-                {turn.kind === 'explain' ? t('quickChat.explain') : turn.role === 'assistant' ? <QuickChatMarkdown content={turn.content} /> : turn.content}
-                {turn.truncated && <div className="text-xs text-text-muted">{t('quickChat.truncated')}</div>}
-              </div>
-            );
+            return <QuickChatTurnMessage key={turn.id} turn={turn} explain={explain} />;
           })}
-          {pending && <div role="status">{t('quickChat.thinking')}</div>}
+          {pending && <QuickChatTurnMessage thinking />}
+
           {operation?.error && (
             <div role="alert">
               {operation.error}
@@ -176,13 +175,13 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
       )}
       {confirm && (
         <ConfirmDialog
-          title={t(confirm === 'delete' ? 'quickChat.deleteTitle' : 'quickChat.foldTitle')}
+          title={t(confirm === 'delete' ? 'quickChat.deleteTitle' : confirm === 'fork' ? 'quickChat.forkTitle' : 'quickChat.foldTitle')}
           onConfirm={confirmAction}
           onCancel={() => setConfirm(null)}
-          confirmButtonText={t(confirm === 'delete' ? 'common.confirm' : 'quickChat.fold')}
+          confirmButtonText={t(confirm === 'delete' ? 'common.confirm' : confirm === 'fork' ? 'quickChat.fork' : 'quickChat.fold')}
           cancelButtonText={t('common.cancel')}
         >
-          {t(confirm === 'delete' ? 'quickChat.deleteConfirm' : 'quickChat.foldConfirm')}
+          {t(confirm === 'delete' ? 'quickChat.deleteConfirm' : confirm === 'fork' ? 'quickChat.forkConfirm' : 'quickChat.foldConfirm')}
         </ConfirmDialog>
       )}
     </>,

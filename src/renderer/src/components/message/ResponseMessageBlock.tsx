@@ -1,17 +1,17 @@
 import { clsx } from 'clsx';
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { LuWorkflow } from 'react-icons/lu';
 import { RiRobot2Line } from 'react-icons/ri';
-import { ResponseMessage, getWorkflowColor } from '@common/types';
+import { ResponseMessage, getWorkflowColor, type QuickChat } from '@common/types';
 
 import { useQuickChat } from '../quick-chat/context';
 import { captureQuickChatAnchor } from '../quick-chat/anchors';
-import { useQuickChatHighlights } from '../quick-chat/useQuickChatHighlights';
+import { QuickChatMarkContext, type MarkContextValue } from '../quick-chat/mark-context';
 
 import { MessageBar } from './MessageBar';
 
 import { useParsedContent } from '@/hooks/useParsedContent';
-import { useQuickChatStore } from '@/stores/quickChatStore';
+import { getQuickChatTaskKey, useQuickChatStore } from '@/stores/quickChatStore';
 
 const flashQuoteSelection = (range: Range, explain = false) => {
   if (!range.getClientRects) {
@@ -71,16 +71,41 @@ export const ResponseMessageBlock = ({
   onQuoteSelection,
 }: Props) => {
   const contentRef = useRef<HTMLDivElement>(null);
-  const highlightLayerRef = useRef<HTMLDivElement>(null);
   const suppressAltRelease = useRef(false);
   const quickChat = useQuickChat();
+  const chats = useQuickChatStore((state) => state.chatsByTask[getQuickChatTaskKey(quickChat?.baseDir ?? '', quickChat?.taskId ?? '')]);
   const [selectionMode, setSelectionMode] = useState<'quote' | 'explain' | null>(null);
-  useQuickChatHighlights(contentRef, message.id, message.finished === true, highlightLayerRef);
+  const [hovered, setHovered] = useState<string | null>(null);
   const baseClasses = 'rounded-md max-w-full text-xs bg-bg-secondary text-text-primary';
 
   const workflowMeta = message.promptContext?.workflow;
+  const answered = useMemo<QuickChat[]>(
+    () =>
+      quickChat && message.finished === true && renderMarkdown
+        ? (chats ?? []).filter((chat) => chat.messageId === message.id && chat.anchor && chat.turns.some((turn) => turn.role === 'assistant'))
+        : [],
+    [quickChat, message.finished, renderMarkdown, chats, message.id],
+  );
+  const markContext = useMemo<MarkContextValue>(
+    () => ({
+      hovered,
+      setHovered,
+      open: (id, event) => {
+        if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || !window.getSelection()?.isCollapsed) {
+          return;
+        }
+        const chat = answered.find((item) => item.id === id);
+        if (quickChat && chat) {
+          event.preventDefault();
+          event.stopPropagation();
+          useQuickChatStore.getState().actions.openChat(quickChat.baseDir, quickChat.taskId, chat);
+        }
+      },
+    }),
+    [hovered, answered, quickChat],
+  );
 
-  const parsedContent = useParsedContent(baseDir, message.content, allFiles, renderMarkdown, showThinking, message.reasoning);
+  const parsedContent = useParsedContent(baseDir, message.content, allFiles, renderMarkdown, showThinking, message.reasoning, answered);
 
   const handleMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.button !== 0) {
@@ -192,8 +217,7 @@ export const ResponseMessageBlock = ({
             <RiRobot2Line className="text-text-muted w-4 h-4" />
           )}
         </div>
-        <div className="relative isolate min-w-0 w-full">
-          <div ref={highlightLayerRef} aria-hidden className="quick-chat-highlight-layer" />
+        <QuickChatMarkContext.Provider value={markContext}>
           <div
             ref={contentRef}
             onMouseDown={handleMouseDown}
@@ -204,14 +228,14 @@ export const ResponseMessageBlock = ({
             }}
             data-response-content
             className={clsx(
-              'flex-grow-1 w-full overflow-hidden',
+              'flex-grow-1 w-full min-w-0 overflow-hidden',
               selectionMode === 'quote' && 'quote-selection-source',
               selectionMode === 'explain' && 'explain-selection-source',
             )}
           >
             {parsedContent}
           </div>
-        </div>
+        </QuickChatMarkContext.Provider>
       </div>
       {!hideMessageBar && (
         <MessageBar

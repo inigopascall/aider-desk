@@ -277,6 +277,7 @@ export interface ApplicationAPI {
   sendQuickChatMessage: (baseDir: string, taskId: string, request: QuickChatSendRequest) => Promise<QuickChat>;
   deleteQuickChat: (baseDir: string, taskId: string, chatId: string) => Promise<void>;
   foldQuickChat: (baseDir: string, taskId: string, chatId: string) => Promise<void>;
+  forkQuickChat: (baseDir: string, taskId: string, chatId: string) => Promise<TaskData>;
   getRecentProjects: () => Promise<string[]>;
   addRecentProject: (baseDir: string) => Promise<void>;
   removeRecentProject: (baseDir: string) => Promise<void>;

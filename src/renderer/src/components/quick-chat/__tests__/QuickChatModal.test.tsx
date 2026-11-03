@@ -1,20 +1,20 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DefaultTaskState, type QuickChat, type TaskData } from '@common/types';
 
 import { QuickChatModal } from '../QuickChatModal';
 import { QuickChatPassage } from '../QuickChatPassage';
 import { QuickChatContext } from '../context';
 
-import type { QuickChat } from '@common/types';
-
 import { createMockApi } from '@/__tests__/mocks/api';
 import { useApi } from '@/contexts/ApiContext';
 import { getQuickChatTaskKey, useQuickChatStore } from '@/stores/quickChatStore';
+import { useProjectStore } from '@/stores/projectStore';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/contexts/ApiContext', () => ({ useApi: vi.fn() }));
 vi.mock('focus-trap-react', () => ({ FocusTrap: ({ children }: { children: React.ReactNode }) => children }));
-vi.mock('@/components/common/Tooltip', () => ({ Tooltip: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('@/components/ui/Tooltip', () => ({ Tooltip: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/components/common/ConfirmDialog', () => ({
   ConfirmDialog: ({ children, onConfirm }: { children: React.ReactNode; onConfirm: () => void }) => (
     <div role="alertdialog">
@@ -47,6 +47,7 @@ const chat: QuickChat = {
 
 beforeEach(() => {
   reset();
+  useProjectStore.setState({ projectTasksMap: new Map() });
   vi.clearAllMocks();
   api = createMockApi();
   context.api = api;
@@ -190,14 +191,16 @@ describe('QuickChatModal', () => {
     const input = screen.getByLabelText('quickChat.input');
     fireEvent.change(input, { target: { value: 'optimistic question' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(screen.getByText('optimistic question')).toHaveClass('font-bold');
+    expect(screen.getByText('optimistic question').tagName).toBe('P');
+    expect(screen.getByText('optimistic question').closest('[data-quick-chat-turn-box]')).not.toHaveClass('font-bold');
+    expect(screen.getByText('optimistic question').closest('strong')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('quickChat.thinking');
     expect(input).toHaveValue('');
     await act(async () => {
       reject(new Error("Error invoking remote method 'send': Error: failed"));
     });
     expect(screen.getByRole('alert')).toHaveTextContent('failed');
-    expect(screen.queryByText('optimistic question', { selector: 'div' })).not.toBeInTheDocument();
+    expect(screen.queryByText('optimistic question', { selector: 'p' })).not.toBeInTheDocument();
     expect(input).toHaveValue('optimistic question');
     expect(screen.getByText('quickChat.retry')).toBeInTheDocument();
   });
@@ -210,7 +213,7 @@ describe('QuickChatModal', () => {
     fireEvent.click(screen.getByText('quickChat.showMore'));
     expect(screen.getByText('F')).toBeInTheDocument();
   });
-  it('styles only the answer to an explain turn yellow and larger and makes users bold', () => {
+  it('styles only the answer to an explain turn yellow and larger without bold user wrappers', () => {
     const extended: QuickChat = {
       ...chat,
       turns: [
@@ -222,10 +225,14 @@ describe('QuickChatModal', () => {
     useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [extended] } });
     useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, extended);
     renderModal();
-    expect(screen.getByText('answer').closest('p')?.parentElement).toHaveClass('text-warning-light', '[&_p]:text-sm', '[&_li]:text-sm');
-    expect(screen.getByText('followup answer').parentElement).not.toHaveClass('text-warning-light');
-    expect(screen.getByText('quickChat.explain')).toHaveClass('font-bold');
-    expect(screen.getByText('followup')).toHaveClass('font-bold');
+    const answerBox = screen.getByText('answer').closest('[data-quick-chat-turn-box]');
+    const followupBox = screen.getByText('followup answer').closest('[data-quick-chat-turn-box]');
+    expect(answerBox).toHaveClass('text-warning-light', '[&_p]:text-sm', '[&_li]:text-sm');
+    expect(followupBox).not.toHaveClass('text-warning-light');
+    expect(screen.getByText('quickChat.explain').closest('strong')).not.toBeInTheDocument();
+    expect(screen.getByText('quickChat.explain').closest('[data-quick-chat-turn-box]')).not.toHaveClass('font-bold');
+    expect(screen.getByText('followup').closest('strong')).not.toBeInTheDocument();
+    expect(followupBox).not.toHaveClass('font-bold');
   });
   it('folds a confirmed chat and closes without deleting through the API', async () => {
     useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });
@@ -249,6 +256,136 @@ describe('QuickChatModal', () => {
     expect(screen.getByRole('alert')).not.toHaveTextContent('Error invoking');
     expect(useQuickChatStore.getState().chatsByTask[getQuickChatTaskKey(context.baseDir, context.taskId)]).toEqual([chat]);
   });
+  it('renders plain user markdown without wrapper styling', () => {
+    const seeded = {
+      ...chat,
+      turns: [
+        { id: 'u2', role: 'user' as const, content: 'A **bold** question\n\n- first item\n- second item\n\nUse `inline code`.', createdAt: '' },
+        { id: 'a2', role: 'assistant' as const, content: 'answer', createdAt: '' },
+      ],
+    };
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [seeded] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, seeded);
+    renderModal();
+    const box = screen.getByText('bold').closest<HTMLElement>('[data-quick-chat-turn-box]')!;
+    const user = within(box);
+    expect(user.getByText('bold').tagName).toBe('STRONG');
+    expect(user.getByRole('list')).toBeInTheDocument();
+    expect(user.getAllByRole('listitem')).toHaveLength(2);
+    expect(user.getByText('inline code').tagName).toBe('SPAN');
+    expect(user.getByText('inline code')).toHaveClass('bg-bg-primary-light', 'border', 'font-semibold');
+    expect(user.getByText('bold').closest('p')).not.toHaveClass('font-bold');
+    expect(box).not.toHaveClass('font-bold');
+  });
+
+  it('lays out user and assistant turns with gutters and bordered boxes', () => {
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
+    renderModal();
+    for (const [role, size, color, margin] of [
+      ['user', 'h-3.5 w-3.5', 'text-text-tertiary', 'mt-[3px]'],
+      ['assistant', 'h-4 w-4', 'text-text-muted', 'mt-[1px]'],
+    ] as const) {
+      const row = document.querySelector(`[data-quick-chat-turn="${role}"]`)!;
+      expect(row).toHaveClass('flex', 'items-start', 'gap-2');
+      expect(row.firstElementChild).toHaveClass('shrink-0', margin);
+      expect(row.firstElementChild?.querySelector('svg')).toHaveClass(size, color);
+      expect(row.lastElementChild).toHaveClass('rounded-md', 'border', 'border-border-dark-light', 'bg-bg-secondary', 'p-2');
+    }
+  });
+
+  it('lays out the thinking status as an assistant turn', () => {
+    api.sendQuickChatMessage = vi.fn().mockReturnValue(new Promise<QuickChat>(() => {}));
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
+    renderModal();
+    fireEvent.change(screen.getByLabelText('quickChat.input'), { target: { value: 'question' } });
+    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter' });
+    const status = screen.getByRole('status');
+    expect(status).toHaveClass('flex', 'items-start');
+    expect(status.firstElementChild?.querySelector('svg')).toHaveClass('h-4', 'w-4', 'text-text-muted');
+    expect(status.lastElementChild).toHaveClass('border-border-dark-light', 'bg-bg-secondary');
+    expect(status).toHaveTextContent('quickChat.thinking');
+  });
+
+  it('disables fork while sending, without an answer, and for a new session', () => {
+    api.sendQuickChatMessage = vi.fn().mockReturnValue(new Promise<QuickChat>(() => {}));
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    const view = renderModal();
+    fireEvent.change(screen.getByLabelText('quickChat.input'), { target: { value: 'next' } });
+    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter' });
+    expect(screen.getByLabelText('quickChat.fork')).toBeDisabled();
+    view.unmount();
+    reset();
+    const unanswered = { ...chat, turns: [chat.turns[0]] };
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [unanswered] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, unanswered);
+    const second = renderModal();
+    expect(screen.getByLabelText('quickChat.fork')).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('quickChat.fork'));
+    expect(api.forkQuickChat).not.toHaveBeenCalled();
+    second.unmount();
+    reset();
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    renderModal();
+    expect(screen.getByLabelText('quickChat.fork')).toBeDisabled();
+  });
+
+  it('forks a confirmed chat and closes the modal', async () => {
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
+    renderModal();
+    fireEvent.click(screen.getByLabelText('quickChat.fork'));
+    expect(api.forkQuickChat).not.toHaveBeenCalled();
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('quickChat.forkConfirm');
+    fireEvent.click(screen.getByText('common.confirm'));
+    await waitFor(() => expect(api.forkQuickChat).toHaveBeenCalledWith(context.baseDir, context.taskId, 'c1'));
+    expect(useQuickChatStore.getState().chatsByTask[getQuickChatTaskKey(context.baseDir, context.taskId)]).toEqual([]);
+    expect(useQuickChatStore.getState().openSession).toBeNull();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(api.foldQuickChat).not.toHaveBeenCalled();
+    expect(api.deleteQuickChat).not.toHaveBeenCalled();
+  });
+
+  it('shows sanitized fork errors and retains the chat', async () => {
+    api.forkQuickChat = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'forkQuickChat': Error: fork failed"));
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
+    renderModal();
+    fireEvent.click(screen.getByLabelText('quickChat.fork'));
+    fireEvent.click(screen.getByText('common.confirm'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('fork failed'));
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Error invoking');
+    expect(useQuickChatStore.getState().chatsByTask[getQuickChatTaskKey(context.baseDir, context.taskId)]).toEqual([chat]);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('allows fork while the task is running', () => {
+    const task: TaskData = {
+      id: context.taskId,
+      baseDir: context.baseDir,
+      name: 'Task',
+      state: DefaultTaskState.InProgress,
+      aiderTotalCost: 0,
+      agentTotalCost: 0,
+      mainModel: 'test/model',
+    };
+    useProjectStore.setState({ projectTasksMap: new Map([[context.baseDir, [task]]]) });
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
+    renderModal();
+    expect(screen.getByLabelText('quickChat.fork')).toBeEnabled();
+    fireEvent.click(screen.getByLabelText('quickChat.fork'));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  });
+
+  it('uses the wide modal width', () => {
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    renderModal();
+    expect(screen.getByRole('dialog')).toHaveClass('w-[calc(1109px_+_2.42rem)]', 'max-w-[94vw]');
+  });
+
   it('disables fold during sending and when there is no answer', () => {
     api.sendQuickChatMessage = vi.fn().mockReturnValue(new Promise<QuickChat>(() => {}));
     useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });

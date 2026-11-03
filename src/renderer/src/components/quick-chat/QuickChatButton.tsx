@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { clsx } from 'clsx';
 import { createPortal } from 'react-dom';
 import { MdOutlineChatBubbleOutline } from 'react-icons/md';
 import { useTranslation } from 'react-i18next';
@@ -81,7 +82,10 @@ export const QuickChatButton = ({ messageId }: { messageId: string }) => {
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={taskChats.length === 0 && recoverableSessions.length === 0 ? startGeneral : toggle}
-        className="inline-flex items-center gap-1 transition-colors text-text-dark hover:text-text-primary"
+        className={clsx(
+          'inline-flex items-center gap-1 transition-colors',
+          taskChats.length > 0 ? 'text-warning-light hover:text-warning-light' : 'text-text-dark hover:text-text-primary',
+        )}
       >
         <MdOutlineChatBubbleOutline className="h-4 w-4" />
         {taskChats.length > 0 && <span className="text-2xs">{taskChats.length}</span>}

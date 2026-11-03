@@ -125,6 +125,21 @@ class QuickChatApi extends BaseApi {
         });
       }),
     );
+
+    router.post(
+      '/quick-chat/fork',
+      this.handleRequest(async (request, response) => {
+        const body = this.validateRequest(DeleteSchema, request.body, response);
+        if (!body) {
+          return;
+        }
+        const manager = this.requireManager(response);
+        if (manager === null) {
+          return;
+        }
+        await this.respond(response, () => manager.fork(body.projectDir, body.taskId, body.chatId));
+      }),
+    );
   }
 }
 

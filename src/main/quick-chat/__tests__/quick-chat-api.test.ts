@@ -13,6 +13,7 @@ const manager = {
   list: vi.fn(async () => []),
   delete: vi.fn(async () => undefined),
   fold: vi.fn(async () => undefined),
+  fork: vi.fn(async () => ({ id: 'fork-task', name: 'Fork' })),
 };
 const invoke = async (path: string, body: unknown) => {
   const response = {
@@ -33,6 +34,44 @@ beforeEach(() => {
   vi.clearAllMocks();
   getManager.mockReturnValue(manager);
   new QuickChatApi().registerRoutes(router);
+});
+
+describe('QuickChatApi fork', () => {
+  it('forks a valid request', async () => {
+    const response = await invoke('/quick-chat/fork', { projectDir: '/p', taskId: 't', chatId: 'c' });
+    expect(response.status).toHaveBeenCalledWith(200);
+    expect(response.json).toHaveBeenCalledWith({ id: 'fork-task', name: 'Fork' });
+    expect(manager.fork).toHaveBeenCalledWith('/p', 't', 'c');
+  });
+
+  it.each([
+    {},
+    { projectDir: '', taskId: 't', chatId: 'c' },
+    { projectDir: '/p', taskId: '', chatId: 'c' },
+    { projectDir: '/p', taskId: 't', chatId: '' },
+    { projectDir: '/p', taskId: 't', chatId: 4 },
+  ])('rejects malformed fork body %j', async (body) => {
+    const response = await invoke('/quick-chat/fork', body);
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(manager.fork).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['not-found', 404],
+    ['busy', 409],
+    ['invalid', 422],
+  ] as const)('maps fork %s errors', async (code, status) => {
+    manager.fork.mockRejectedValueOnce(new QuickChatError(code as any, 'fork failed'));
+    const response = await invoke('/quick-chat/fork', { projectDir: '/p', taskId: 't', chatId: 'c' });
+    expect(response.status).toHaveBeenCalledWith(status);
+    expect(response.json).toHaveBeenCalledWith({ error: 'fork failed', details: 'fork failed' });
+  });
+
+  it('returns 503 when the fork manager is missing', async () => {
+    getManager.mockReturnValue(null);
+    const response = await invoke('/quick-chat/fork', { projectDir: '/p', taskId: 't', chatId: 'c' });
+    expect(response.status).toHaveBeenCalledWith(503);
+  });
 });
 
 describe('QuickChatApi', () => {

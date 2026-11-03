@@ -20,6 +20,7 @@ let root: string;
 let task: FakeTask;
 let generate: ReturnType<typeof vi.fn>;
 let saveMessage: ReturnType<typeof vi.fn>;
+let forkTask: ReturnType<typeof vi.fn<(taskId: string, messageId: string, appendMessages?: ContextMessage[]) => Promise<TaskData>>>;
 let manager: QuickChatManager;
 
 class FakeTask implements QuickChatTask {
@@ -52,7 +53,7 @@ class FakeTask implements QuickChatTask {
 const deps = () =>
   ({
     store: { getSettings: vi.fn(() => ({ quickChat: { model: 'test/model' } }) as unknown as SettingsData) },
-    projectManager: { getProjects: () => [{ baseDir: root, getTask: () => task }] },
+    projectManager: { getProjects: () => [{ baseDir: root, getTask: () => task, forkTask }] },
     modelManager: {
       getProviders: () => [{ id: 'test', provider: { name: 'openai' } }],
       createLlm: vi.fn(async () => 'test-model' as any),
@@ -81,6 +82,7 @@ beforeEach(async () => {
   task = new FakeTask();
   generate = vi.fn(async () => ({ text: 'answer', usage: {} as any, providerMetadata: { test: { ok: true } } }));
   saveMessage = vi.fn();
+  forkTask = vi.fn(async () => ({ id: 'fork-1', name: 'fork result' }) as TaskData);
   manager = new QuickChatManager(deps());
 });
 afterEach(async () => {
@@ -89,28 +91,6 @@ afterEach(async () => {
 });
 
 describe('QuickChatManager fold', () => {
-  const seed = async (messageId = 'c-2'): Promise<QuickChat> => {
-    const chat: QuickChat = {
-      id: 'fold-chat',
-      messageId,
-      createdAt: '2024-01-01T00:00:00.000Z',
-      updatedAt: '2024-01-01T00:00:01.000Z',
-      turns: [
-        { id: 'c-1', role: 'user', kind: 'explain', content: buildExplainTurn(anchor.text), createdAt: '2024-01-01T00:00:00.000Z' },
-        {
-          id: 'side-assistant',
-          role: 'assistant',
-          content: 'side answer',
-          model: 'test/model',
-          usage: { sentTokens: 1, receivedTokens: 2, cost: 0.03 },
-          createdAt: '2024-01-01T00:00:01.000Z',
-        },
-      ],
-    };
-    await updateQuickChats(root, 'task-1', () => ({ chats: [chat], result: undefined }));
-    return chat;
-  };
-
   it('folds a chat into the conversation', async () => {
     const chat = await seed();
     const original = await task.getContextMessages();
@@ -249,6 +229,178 @@ describe('QuickChatManager fold', () => {
 });
 
 const anchor = { text: 'selected\ntext', prefix: 'before', suffix: 'after', offset: 2 };
+const seed = async (messageId = 'c-2'): Promise<QuickChat> => {
+  const chat: QuickChat = {
+    id: 'fold-chat',
+    messageId,
+    createdAt: '2024-01-01T00:00:00.000Z',
+    updatedAt: '2024-01-01T00:00:01.000Z',
+    turns: [
+      {
+        id: 'c-1',
+        role: 'user',
+        kind: 'explain',
+        content: buildExplainTurn(anchor.text),
+        createdAt: '2024-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'side-assistant',
+        role: 'assistant',
+        content: 'side answer',
+        model: 'test/model',
+        usage: { sentTokens: 1, receivedTokens: 2, cost: 0.03 },
+        createdAt: '2024-01-01T00:00:01.000Z',
+      },
+    ],
+  };
+  await updateQuickChats(root, 'task-1', () => ({ chats: [chat], result: undefined }));
+  return chat;
+};
+
+describe('QuickChatManager fork', () => {
+  it('forks a chat and preserves the original', async () => {
+    const chat = await seed();
+    chat.turns.push(
+      { id: 'c-3', role: 'user', content: '  fourth turn  ', createdAt: '2024-01-01T00:00:02.000Z' },
+      {
+        id: 'c-4',
+        role: 'assistant',
+        content: '  fourth answer  ',
+        model: 'test/model',
+        createdAt: '2024-01-01T00:00:03.000Z',
+      },
+    );
+    await updateQuickChats(root, 'task-1', () => ({ chats: [chat], result: undefined }));
+    const before = structuredClone(task.task);
+    const expectedMessages = chat.turns.map(({ role, content }) => ({ role, content }));
+    const expectedResult = { id: 'fork-1', name: 'fork result' } as TaskData;
+    forkTask.mockResolvedValueOnce(expectedResult);
+
+    const result = await manager.fork(root, 'task-1', chat.id);
+
+    expect(result).toBe(expectedResult);
+    expect(forkTask).toHaveBeenCalledOnce();
+    const [sourceId, storedId, messages] = forkTask.mock.calls[0];
+    expect(sourceId).toBe('task-1');
+    expect(storedId).toBe('c');
+    expect(messages!.map(({ role, content }) => ({ role, content }))).toEqual(expectedMessages);
+    expect(messages![1]).toMatchObject({ model: 'test/model' });
+    for (const message of messages!) {
+      expect(message.promptContext).toEqual({ id: message.id });
+      expect(chat.turns.map((turn) => turn.id)).not.toContain(message.id);
+    }
+    expect(task.replaceContextMessages).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    expect(saveMessage).not.toHaveBeenCalled();
+    expect(JSON.parse(await readFile(getQuickChatsPath(root, 'task-1'), 'utf8'))).toEqual({ version: 1, chats: [] });
+    expect(task.task).toEqual(before);
+  });
+
+  it('requires an open task', async () => {
+    const dependencies = deps();
+    dependencies.projectManager.getProjects = () => [];
+    manager = new QuickChatManager(dependencies);
+    await expect(manager.fork(root, 'task-1', 'c')).rejects.toMatchObject({ code: 'not-found', message: 'The task is not open.' });
+  });
+
+  it('forks while the task is in progress', async () => {
+    const chat = await seed();
+    task.isPromptRunning.mockReturnValue(true);
+    task.task.state = DefaultTaskState.InProgress as never;
+    await manager.fork(root, 'task-1', chat.id);
+    expect(forkTask).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a fork during a send', async () => {
+    const chat = await seed();
+    let release!: (value: any) => void;
+    generate.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const pending = manager.send(root, 'task-1', { chatId: chat.id, messageId: 'c-2', text: 'followup' });
+    await vi.waitFor(() => expect(generate).toHaveBeenCalled());
+    await expect(manager.fork(root, 'task-1', chat.id)).rejects.toMatchObject({ code: 'busy', message: 'An answer is already being written for this chat.' });
+    release({ text: 'answer', usage: {} });
+    await pending;
+    await manager.fork(root, 'task-1', chat.id);
+  });
+
+  it('rejects operations during a fork', async () => {
+    const chat = await seed();
+    let resolve!: (value: TaskData) => void;
+    forkTask.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    );
+    const pending = manager.fork(root, 'task-1', chat.id);
+    await vi.waitFor(() => expect(forkTask).toHaveBeenCalled());
+    const message = 'An answer is already being written for this chat.';
+    await expect(manager.send(root, 'task-1', { chatId: chat.id, messageId: 'c-2', text: 'followup' })).rejects.toMatchObject({ code: 'busy', message });
+    await expect(manager.fold(root, 'task-1', chat.id)).rejects.toMatchObject({ code: 'busy', message });
+    await expect(manager.fork(root, 'task-1', chat.id)).rejects.toMatchObject({ code: 'busy', message });
+    resolve({ id: 'fork-1' } as TaskData);
+    await pending;
+  });
+
+  it('rejects a fork during a fold', async () => {
+    const chat = await seed();
+    let release!: () => void;
+    task.replaceContextMessages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const pending = manager.fold(root, 'task-1', chat.id);
+    await vi.waitFor(() => expect(task.replaceContextMessages).toHaveBeenCalled());
+    await expect(manager.fork(root, 'task-1', chat.id)).rejects.toMatchObject({ code: 'busy', message: 'An answer is already being written for this chat.' });
+    release();
+    await pending;
+  });
+
+  it('rejects unknown, missing-source, and unanswered chats', async () => {
+    await expect(manager.fork(root, 'task-1', 'missing')).rejects.toMatchObject({ code: 'not-found', message: 'This chat was not found.' });
+    const chat = await seed('missing-2');
+    await expect(manager.fork(root, 'task-1', chat.id)).rejects.toMatchObject({
+      code: 'not-found',
+      message: 'The reply this chat is about is no longer in the conversation.',
+    });
+    await updateQuickChats(root, 'task-1', () => ({ chats: [{ ...chat, turns: [chat.turns[0]] }], result: undefined }));
+    await expect(manager.fork(root, 'task-1', chat.id)).rejects.toMatchObject({ code: 'invalid', message: 'This chat has no answer to fold in yet.' });
+    expect(forkTask).not.toHaveBeenCalled();
+  });
+
+  it('preserves the chat after fork failure and removes it after success', async () => {
+    const chat = await seed();
+    const bytes = await readFile(getQuickChatsPath(root, 'task-1'));
+    const error = new Error('fork failed');
+    forkTask.mockRejectedValueOnce(error);
+    await expect(manager.fork(root, 'task-1', chat.id)).rejects.toBe(error);
+    expect(await readFile(getQuickChatsPath(root, 'task-1'))).toEqual(bytes);
+    await manager.fork(root, 'task-1', chat.id);
+    expect(await manager.list(root, 'task-1')).toEqual([]);
+  });
+
+  it('warns when deletion after fork fails', async () => {
+    const chat = await seed();
+    const result = { id: 'fork-1' } as TaskData;
+    forkTask.mockImplementationOnce(async () => {
+      const store = await import('../quick-chat-store');
+      await store.deleteQuickChat(root, 'task-1', chat.id);
+      return result;
+    });
+    expect(await manager.fork(root, 'task-1', chat.id)).toBe(result);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Failed to delete quick chat after folding into a fork',
+      expect.objectContaining({ chatId: chat.id, taskId: 'task-1', error: expect.objectContaining({ code: 'not-found' }) }),
+    );
+  });
+});
 
 describe('QuickChatManager', () => {
   it('creates anchored explain chats, flattens context, persists usage, and preserves the task', async () => {

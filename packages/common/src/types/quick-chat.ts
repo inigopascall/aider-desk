@@ -1,7 +1,7 @@
 /**
  * Quick chat: short side conversations about one assistant message of a task.
  *
- * Chats are stored beside the task's conversation and become part of it only when the user folds one into the main thread.
+ * Chats are stored beside the task's conversation and become part of a conversation only when the user folds one into the main thread or into a fork of it.
  */
 
 /**

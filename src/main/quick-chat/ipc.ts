@@ -14,6 +14,8 @@ export const setupQuickChatIpcHandlers = (): void => {
   ipcMain.handle('quick-chat-delete', (_event, baseDir: string, taskId: string, chatId: string) => requireQuickChatManager().delete(baseDir, taskId, chatId));
 
   ipcMain.handle('quick-chat-fold', (_event, baseDir: string, taskId: string, chatId: string) => requireQuickChatManager().fold(baseDir, taskId, chatId));
+
+  ipcMain.handle('quick-chat-fork', (_event, baseDir: string, taskId: string, chatId: string) => requireQuickChatManager().fork(baseDir, taskId, chatId));
 };
 
 export default setupQuickChatIpcHandlers;

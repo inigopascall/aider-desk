@@ -1,7 +1,17 @@
 import fs from 'fs/promises';
 import path from 'path';
 
-import { AgentProfile, BranchInfo, CreateTaskParams, DefaultTaskState, ModeDefinition, ProjectSettings, SettingsData, TaskData } from '@common/types';
+import {
+  AgentProfile,
+  BranchInfo,
+  ContextMessage,
+  CreateTaskParams,
+  DefaultTaskState,
+  ModeDefinition,
+  ProjectSettings,
+  SettingsData,
+  TaskData,
+} from '@common/types';
 import { fileExists } from '@common/node-utils';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -682,7 +692,7 @@ export class Project {
     return newTask.task;
   }
 
-  public async forkTask(taskId: string, messageId: string): Promise<TaskData> {
+  public async forkTask(taskId: string, messageId: string, appendMessages: ContextMessage[] = []): Promise<TaskData> {
     const sourceTask = this.tasks.get(taskId);
     if (!sourceTask) {
       throw new Error(`Task with id ${taskId} not found`);
@@ -695,6 +705,12 @@ export class Project {
     });
     await newTask.init();
     await newTask.forkFrom(sourceTask, messageId);
+    if (appendMessages.length > 0) {
+      for (let index = 0; index < appendMessages.length; index++) {
+        await newTask.addContextMessage(appendMessages[index], index === appendMessages.length - 1);
+      }
+      await newTask.flushContext();
+    }
     this.eventManager.sendTaskCreated(newTask.task, true);
 
     return newTask.task;

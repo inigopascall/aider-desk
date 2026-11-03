@@ -6,6 +6,8 @@ import { clsx } from 'clsx';
 
 import { CopyMessageButton } from './CopyMessageButton';
 
+import type { QuickChat } from '@common/types';
+
 import { useParsedContent } from '@/hooks/useParsedContent';
 
 type Props = {
@@ -14,12 +16,13 @@ type Props = {
   baseDir?: string;
   allFiles?: string[];
   renderMarkdown: boolean;
+  highlightedChats?: QuickChat[];
 };
 
-export const ThinkingAnswerBlock = ({ thinking, answer, baseDir = '', allFiles = [], renderMarkdown }: Props) => {
+export const ThinkingAnswerBlock = ({ thinking, answer, baseDir = '', allFiles = [], renderMarkdown, highlightedChats = [] }: Props) => {
   const { t } = useTranslation();
   const parsedThinking = useParsedContent(baseDir, thinking, allFiles, renderMarkdown);
-  const parsedAnswer = useParsedContent(baseDir, answer, allFiles, renderMarkdown);
+  const parsedAnswer = useParsedContent(baseDir, answer, allFiles, renderMarkdown, undefined, undefined, highlightedChats);
   const hasAnswer = Boolean(answer && parsedAnswer);
 
   // Internal state for manual toggle control

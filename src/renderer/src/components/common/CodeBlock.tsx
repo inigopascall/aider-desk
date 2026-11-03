@@ -8,11 +8,14 @@ import { VscCode } from 'react-icons/vsc';
 import { DiffViewMode } from '@common/types';
 
 import { CopyMessageButton } from '../message/CopyMessageButton';
+import { markCodeNodes } from '../quick-chat/mark-code';
 
 import { MermaidDiagram } from './MermaidDiagram';
 import { IconButton } from './IconButton';
 import { DiffErrorBoundary } from './DiffViewer/DiffErrorBoundary';
 import { DiffFallback } from './DiffViewer/DiffFallback';
+
+import type { MarkRange } from '../quick-chat/marks';
 
 import { DiffViewer, UDiffViewer, CompactDiffViewer } from '@/components/common/DiffViewer';
 import { useApi } from '@/contexts/ApiContext';
@@ -72,9 +75,22 @@ type Props = {
   newValue?: string;
   className?: string;
   hideCopyButton?: boolean;
+  quickChatRanges?: MarkRange[];
 };
 
-export const CodeBlock = ({ baseDir, taskId, language, children, file, isComplete = true, oldValue, newValue, className, hideCopyButton = false }: Props) => {
+export const CodeBlock = ({
+  baseDir,
+  taskId,
+  language,
+  children,
+  file,
+  isComplete = true,
+  oldValue,
+  newValue,
+  className,
+  hideCopyButton = false,
+  quickChatRanges,
+}: Props) => {
   const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(true);
   const [changesReverted, setChangesReverted] = useState(false);
@@ -126,6 +142,14 @@ export const CodeBlock = ({ baseDir, taskId, language, children, file, isComplet
     return () => cancelIdleCallback(handle);
   }, [codeForSyntaxHighlight, language, isComplete]);
   const highlightedCode = highlighted && highlighted.code === codeForSyntaxHighlight ? highlighted.node : null;
+  const markedCode = useMemo(
+    () =>
+      markCodeNodes(
+        highlightedCode ?? codeForSyntaxHighlight,
+        language === 'diff' || displayAsDiff || displayAsUdiff || language === 'mermaid' ? [] : (quickChatRanges ?? []),
+      ),
+    [highlightedCode, codeForSyntaxHighlight, quickChatRanges, language, displayAsDiff, displayAsUdiff],
+  );
 
   const content = useMemo(() => {
     if (displayAsUdiff && children) {
@@ -145,17 +169,17 @@ export const CodeBlock = ({ baseDir, taskId, language, children, file, isComplet
         <pre
           className={`language-${language} !bg-transparent !border-none !shadow-none scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-secondary-light hover:scrollbar-thumb-bg-fourth focus:outline-none`}
         >
-          <code className={`language-${language}`}>{highlightedCode ?? codeForSyntaxHighlight}</code>
+          <code className={`language-${language}`}>{markedCode}</code>
         </pre>
       );
     } else {
       return (
         <pre>
-          <code className="text-2xs">{codeForSyntaxHighlight}</code>
+          <code className="text-2xs">{markedCode}</code>
         </pre>
       );
     }
-  }, [displayAsUdiff, children, displayAsDiff, codeForSyntaxHighlight, language, diffViewMode, diffOldValue, diffNewValue, isComplete, file, highlightedCode]);
+  }, [displayAsUdiff, children, displayAsDiff, codeForSyntaxHighlight, language, diffViewMode, diffOldValue, diffNewValue, isComplete, file, markedCode]);
 
   const safeContent =
     displayAsDiff || displayAsUdiff ? (

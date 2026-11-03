@@ -18,7 +18,7 @@ import { deleteQuickChat, readQuickChats, updateQuickChats } from './quick-chat-
 import { QuickChatError } from './errors';
 import { setQuickChatManager } from './instance';
 
-import type { AgentProfile, ContextMessage, QuickChat, QuickChatSendRequest, QuickChatTurn } from '@common/types';
+import type { AgentProfile, ContextMessage, QuickChat, QuickChatSendRequest, QuickChatTurn, TaskData } from '@common/types';
 import type { Store } from '@/store';
 import type { DataManager } from '@/data-manager/data-manager';
 import type { ModelManager } from '@/models/model-manager';
@@ -49,7 +49,13 @@ export type QuickChatGenerate = (options: QuickChatGenerateOptions) => Promise<Q
 
 export type QuickChatManagerDependencies = {
   store: Pick<Store, 'getSettings'>;
-  projectManager: { getProjects(): Array<{ baseDir: string; getTask(taskId: string): QuickChatTask | null | undefined }> };
+  projectManager: {
+    getProjects(): Array<{
+      baseDir: string;
+      getTask(taskId: string): QuickChatTask | null | undefined;
+      forkTask(taskId: string, messageId: string, appendMessages?: ContextMessage[]): Promise<TaskData>;
+    }>;
+  };
   modelManager: Pick<
     ModelManager,
     | 'getProviders'
@@ -140,6 +146,44 @@ export class QuickChatManager {
           error,
         });
       }
+    } finally {
+      this.inFlight.delete(key);
+    }
+  }
+
+  async fork(projectDir: string, taskId: string, chatId: string): Promise<TaskData> {
+    const task = this.requireTask(projectDir, taskId);
+    const canonicalProjectDir = task.getProjectDir();
+    const key = JSON.stringify([canonicalProjectDir, taskId, ['chat', chatId]]);
+    if (this.inFlight.has(key)) {
+      throw new QuickChatError('busy', 'An answer is already being written for this chat.');
+    }
+    this.inFlight.add(key);
+    try {
+      const chats = await readQuickChats(canonicalProjectDir, taskId);
+      const chat = chats.find((item) => item.id === chatId);
+      if (!chat) {
+        throw new QuickChatError('not-found', 'This chat was not found.');
+      }
+      if (!chat.turns.some((turn) => turn.role === 'assistant')) {
+        throw new QuickChatError('invalid', 'This chat has no answer to fold in yet.');
+      }
+      const messages = await task.getContextMessages();
+      const storedId = resolveStoredMessageId(chat.messageId, messages);
+      if (!storedId) {
+        throw new QuickChatError('not-found', 'The reply this chat is about is no longer in the conversation.');
+      }
+      const project = this.dependencies.projectManager.getProjects().find((item) => compareBaseDirs(item.baseDir, canonicalProjectDir));
+      if (!project || project.getTask(taskId) !== task) {
+        throw new QuickChatError('not-found', 'The task is not open.');
+      }
+      const forkedTask = await project.forkTask(taskId, storedId, buildFoldedMessages(chat));
+      try {
+        await deleteQuickChat(canonicalProjectDir, taskId, chatId);
+      } catch (error) {
+        logger.warn('Failed to delete quick chat after folding into a fork', { projectDir: canonicalProjectDir, taskId, chatId, error });
+      }
+      return forkedTask;
     } finally {
       this.inFlight.delete(key);
     }

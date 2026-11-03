@@ -70,6 +70,7 @@
   --font-family: Sono;
   --font-size: 16px;
   --quick-chat-highlight: #d580ff;
+  --quick-chat-highlight-hover: #e6b3ff;
 }
 
 body {
@@ -452,24 +453,31 @@ body.disable-css-streaming-animations
   outline-offset: 1px;
 }
 
-::highlight(quick-chat) {
-  background-color: var(--quick-chat-highlight);
-  color: #000;
-}
-
 .explain-selection-fade .quote-selection-fade-rect {
   background-color: var(--quick-chat-highlight);
 }
 
-.quick-chat-highlight-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: -1;
+.quick-chat-mark {
+  background-color: var(--quick-chat-highlight);
+  color: #000;
+  border-radius: 0.2rem;
+  padding: 0.125rem 0;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
-.quick-chat-highlight-rect {
-  position: absolute;
-  border-radius: 0.2rem;
-  background-color: var(--quick-chat-highlight);
+.quick-chat-mark[data-hovered='true'] {
+  background-color: var(--quick-chat-highlight-hover);
+}
+
+.quick-chat-code-mark {
+  color: var(--quick-chat-highlight);
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.quick-chat-code-mark[data-hovered='true'] {
+  color: var(--quick-chat-highlight-hover);
 }

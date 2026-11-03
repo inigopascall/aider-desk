@@ -1,0 +1,248 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+
+import { QuickChatContext } from '../../quick-chat/context';
+import { ResponseMessageBlock } from '../ResponseMessageBlock';
+
+import type { ResponseMessage } from '@common/types';
+import type { QuickChat } from '@common/types/quick-chat';
+
+import { createMockApi } from '@/__tests__/mocks/api';
+import { useQuickChatStore } from '@/stores/quickChatStore';
+
+vi.mock('../MessageBar', () => ({ MessageBar: () => null }));
+vi.mock('../CopyMessageButton', () => ({ CopyMessageButton: () => null }));
+vi.mock('@/contexts/ApiContext', () => ({ useApi: () => ({}) }));
+vi.mock('@/components/common/MermaidDiagram', () => ({ MermaidDiagram: () => null }));
+vi.mock('@/components/common/DiffViewer', () => ({ DiffViewer: () => null }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+const baseMessage = (content: string, finished = true): ResponseMessage => ({
+  id: 'm1',
+  type: 'response',
+  content,
+  reasoning: '',
+  finished,
+});
+
+const anchor = (text: string) => ({ text, prefix: '', suffix: '', offset: 0 });
+const answeredChat = (text: string): QuickChat => ({
+  id: 'c1',
+  createdAt: '',
+  updatedAt: '',
+  messageId: 'm1',
+  anchor: anchor(text),
+  turns: [{ id: 'a', createdAt: '', role: 'assistant', content: 'answer' }],
+});
+
+const renderMessage = (message: ResponseMessage, withProvider = true, markdown = true, showThinking = true) => {
+  const block = (
+    <ResponseMessageBlock baseDir="/project" message={message} allFiles={[]} renderMarkdown={markdown} hideMessageBar showThinking={showThinking} />
+  );
+  return withProvider
+    ? render(<QuickChatContext.Provider value={{ baseDir: '/project', taskId: 't1', api: createMockApi() }}>{block}</QuickChatContext.Provider>)
+    : render(block);
+};
+
+const setChats = (chats: QuickChat[]) => {
+  useQuickChatStore.setState({ chatsByTask: { [JSON.stringify(['/project', 't1'])]: chats } });
+};
+
+describe('render-time quick-chat marks', () => {
+  beforeEach(() => {
+    useQuickChatStore.setState({ chatsByTask: {}, sessions: {}, openSession: null, operations: {} });
+    vi.stubGlobal('requestIdleCallback', (callback: () => void) => window.setTimeout(callback, 0));
+    vi.stubGlobal('cancelIdleCallback', (handle: number) => window.clearTimeout(handle));
+  });
+
+  afterEach(() => {
+    cleanup();
+    window.getSelection()?.removeAllRanges();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('marks an answered anchor across markdown nodes without whitespace', () => {
+    setChats([answeredChat('plain bold inline link')]);
+    renderMessage(baseMessage('plain **bold** `inline` [link](https://example.com) end'));
+    expect(
+      Array.from(document.querySelectorAll('[data-chat-id="c1"]'))
+        .map((node) => node.textContent)
+        .join('')
+        .replace(/\s/g, ''),
+    ).toBe('plainboldinlinelink');
+    expect(document.querySelector('strong [data-chat-id="c1"]')).toBeTruthy();
+    expect(document.querySelector('a [data-chat-id="c1"]')).toBeTruthy();
+    expect(document.querySelector('span [data-chat-id="c1"]')).toBeTruthy();
+  });
+
+  it('marks a passage across two cells of a GFM table row', () => {
+    setChats([answeredChat('chosen value')]);
+    renderMessage(baseMessage('| Name | Value |\n| --- | --- |\n| chosen | value |'));
+    const marks = Array.from(document.querySelectorAll('td [data-chat-id="c1"]'));
+    expect(marks).toHaveLength(2);
+    expect(
+      marks
+        .map((node) => node.textContent)
+        .join('')
+        .replace(/\s/g, ''),
+    ).toBe('chosenvalue');
+  });
+
+  it('marks a paragraph after a GFM table', () => {
+    setChats([answeredChat('selected paragraph')]);
+    renderMessage(baseMessage('| Name | Value |\n| --- | --- |\n| chosen | value |\n\nThe selected paragraph follows.'));
+    expect(document.querySelector('table')).not.toBeNull();
+    expect(
+      Array.from(document.querySelectorAll('p [data-chat-id="c1"]'))
+        .map((node) => node.textContent)
+        .join('')
+        .replace(/\s/g, ''),
+    ).toBe('selectedparagraph');
+  });
+
+  it('marks a passage following GFM strikethrough', () => {
+    setChats([answeredChat('selected passage')]);
+    renderMessage(baseMessage('~~struck~~ text followed by a selected passage.'));
+    expect(document.querySelector('del')?.textContent).toBe('struck');
+    expect(
+      Array.from(document.querySelectorAll('[data-chat-id="c1"]'))
+        .map((node) => node.textContent)
+        .join('')
+        .replace(/\s/g, ''),
+    ).toBe('selectedpassage');
+  });
+
+  it('marks passage text in fenced code', async () => {
+    setChats([answeredChat('selected const answer')]);
+    renderMessage(baseMessage('before selected\n```js\nconst answer = 1;\n```'));
+    await waitFor(() => expect(document.querySelector('.token')).not.toBeNull());
+    expect(
+      Array.from(document.querySelectorAll('.quick-chat-code-mark'))
+        .map((node) => node.textContent)
+        .join('')
+        .replace(/\s/g, ''),
+    ).toBe('constanswer');
+  });
+
+  it('marks plain unlabelled fenced code', async () => {
+    setChats([answeredChat('const answer')]);
+    renderMessage(baseMessage('```\nconst answer = 1;\n```'));
+    await waitFor(() => expect(document.querySelectorAll('.quick-chat-code-mark')).not.toHaveLength(0));
+    expect(
+      Array.from(document.querySelectorAll('.quick-chat-code-mark'))
+        .map((node) => node.textContent)
+        .join('')
+        .replace(/\s/g, ''),
+    ).toBe('constanswer');
+  });
+
+  it.each([
+    ['diff', '```diff\n+selected\n```'],
+    ['mermaid', '```mermaid\nselected\n```'],
+  ])('does not mark %s fenced blocks', (_name, content) => {
+    setChats([answeredChat('selected')]);
+    renderMessage(baseMessage(content));
+    expect(document.querySelectorAll('.quick-chat-mark, .quick-chat-code-mark')).toHaveLength(0);
+  });
+
+  it('marks the answer in the legacy thinking format when thinking is hidden', () => {
+    setChats([answeredChat('answer')]);
+    renderMessage(baseMessage('---\n► **THINKING**\nreasoning\n---\n► **ANSWER**\nanswer'), true, true, false);
+    expect(
+      Array.from(document.querySelectorAll('[data-chat-id="c1"]'))
+        .map((node) => node.textContent)
+        .join(''),
+    ).toContain('answer');
+    expect(document.querySelector('.grid mark')).toBeNull();
+  });
+
+  it.each([
+    ['unanswered', baseMessage('plain', true), [{ ...answeredChat('plain'), turns: [] }]],
+    ['unfinished', baseMessage('plain', false), [answeredChat('plain')]],
+    ['no anchor', baseMessage('plain', true), [{ ...answeredChat('plain'), anchor: undefined }]],
+    ['nonmarkdown', { ...baseMessage('plain', true), content: 'plain' }, [answeredChat('plain')]],
+  ])('%s renders no marks', (name, message, chats) => {
+    setChats(chats);
+    renderMessage(message, true, name !== 'nonmarkdown');
+    expect(document.querySelectorAll('.quick-chat-mark, .quick-chat-code-mark')).toHaveLength(0);
+  });
+
+  it('marks only the answer when thinking and answer share the target', () => {
+    setChats([answeredChat('target')]);
+    renderMessage({ ...baseMessage('target answer'), reasoning: 'target reasoning' });
+    expect(
+      Array.from(document.querySelectorAll('mark'))
+        .map((node) => node.textContent)
+        .join(''),
+    ).toContain('target');
+    expect(document.querySelector('.grid mark')).toBeNull();
+  });
+
+  it('renders no marks without a provider', () => {
+    setChats([answeredChat('plain')]);
+    renderMessage(baseMessage('plain'), false);
+    expect(document.querySelectorAll('.quick-chat-mark, .quick-chat-code-mark')).toHaveLength(0);
+  });
+
+  it('updates marks when an answered chat is added and removes them with the chat', () => {
+    const view = renderMessage(baseMessage('plain'));
+    expect(document.querySelectorAll('.quick-chat-mark')).toHaveLength(0);
+    act(() => setChats([answeredChat('plain')]));
+    expect(document.querySelectorAll('.quick-chat-mark')).toHaveLength(1);
+    act(() => setChats([]));
+    expect(document.querySelectorAll('.quick-chat-mark')).toHaveLength(0);
+    view.unmount();
+  });
+
+  it('shares hover state across marks for one chat', () => {
+    setChats([answeredChat('plain bold')]);
+    renderMessage(baseMessage('plain **bold**'));
+    const marks = screen.getAllByRole('mark');
+    fireEvent.pointerEnter(marks[0]);
+    marks.forEach((mark) => expect(mark).toHaveAttribute('data-hovered', 'true'));
+    fireEvent.pointerLeave(marks[0]);
+    marks.forEach((mark) => expect(mark).not.toHaveAttribute('data-hovered'));
+  });
+
+  it('opens a chat only on a plain click', () => {
+    setChats([answeredChat('plain')]);
+    renderMessage(baseMessage('plain'));
+    const mark = screen.getByRole('mark');
+    const openChat = vi.spyOn(useQuickChatStore.getState().actions, 'openChat');
+    fireEvent.click(mark);
+    fireEvent.click(mark, { altKey: true });
+    fireEvent.click(mark, { ctrlKey: true });
+    fireEvent.click(mark, { shiftKey: true });
+    fireEvent.click(mark, { metaKey: true });
+    expect(openChat).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['altKey', { altKey: true }],
+    ['ctrlKey', { ctrlKey: true }],
+    ['shiftKey', { shiftKey: true }],
+    ['metaKey', { metaKey: true }],
+  ])('does not open a chat with %s', (_modifier, modifier) => {
+    setChats([answeredChat('plain')]);
+    renderMessage(baseMessage('plain'));
+    const mark = screen.getByRole('mark');
+    const openChat = vi.spyOn(useQuickChatStore.getState().actions, 'openChat');
+    fireEvent.click(mark, modifier);
+    expect(openChat).not.toHaveBeenCalled();
+  });
+
+  it('does not open a chat for a nonempty selection', () => {
+    setChats([answeredChat('plain')]);
+    renderMessage(baseMessage('plain'));
+    const mark = screen.getByRole('mark');
+    const openChat = vi.spyOn(useQuickChatStore.getState().actions, 'openChat');
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(mark);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    fireEvent.click(mark);
+    expect(openChat).not.toHaveBeenCalled();
+  });
+});

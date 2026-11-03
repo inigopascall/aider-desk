@@ -26,7 +26,7 @@ export type QuickChatOperation = {
   draft: string;
   draftAtRequest?: string;
   optimisticTurn?: QuickChatTurn;
-  failedAction?: 'remove' | 'fold';
+  failedAction?: 'remove' | 'fold' | 'fork';
 };
 
 type QuickChatState = {
@@ -48,6 +48,7 @@ type QuickChatState = {
     retry: (api: ApplicationAPI, session: QuickChatSession) => Promise<boolean>;
     fold: (api: ApplicationAPI, session: QuickChatSession) => Promise<boolean>;
     remove: (api: ApplicationAPI, session: QuickChatSession) => Promise<boolean>;
+    fork: (api: ApplicationAPI, session: QuickChatSession) => Promise<boolean>;
   };
 };
 
@@ -131,11 +132,11 @@ const store = createWithEqualityFn<QuickChatState>()(
       }
     };
 
-    const finishChat = async (api: ApplicationAPI, session: QuickChatSession, kind: 'remove' | 'fold'): Promise<boolean> => {
+    const finishChat = async (api: ApplicationAPI, session: QuickChatSession, kind: 'remove' | 'fold' | 'fork'): Promise<boolean> => {
       const current = get().operations[session.key];
       const key = getQuickChatTaskKey(session.baseDir, session.taskId);
       const chat = (get().chatsByTask[key] ?? []).find((item) => item.id === session.chatId);
-      if (current?.pending || !session.chatId || !chat || (kind === 'fold' && !chat.turns.some((turn) => turn.role === 'assistant'))) {
+      if (current?.pending || !session.chatId || !chat || (kind !== 'remove' && !chat.turns.some((turn) => turn.role === 'assistant'))) {
         return false;
       }
       set((state) => ({
@@ -154,7 +155,9 @@ const store = createWithEqualityFn<QuickChatState>()(
       try {
         await (kind === 'fold'
           ? api.foldQuickChat(session.baseDir, session.taskId, session.chatId)
-          : api.deleteQuickChat(session.baseDir, session.taskId, session.chatId));
+          : kind === 'fork'
+            ? api.forkQuickChat(session.baseDir, session.taskId, session.chatId)
+            : api.deleteQuickChat(session.baseDir, session.taskId, session.chatId));
         set((state) => ({
           chatsByTask: { ...state.chatsByTask, [key]: (state.chatsByTask[key] ?? []).filter((item) => item.id !== session.chatId) },
           openSession: state.openSession?.key === session.key ? null : state.openSession,
@@ -311,11 +314,14 @@ const store = createWithEqualityFn<QuickChatState>()(
           }
           return current?.failedAction === 'fold'
             ? get().actions.fold(api, session)
-            : current?.failedAction === 'remove'
-              ? get().actions.remove(api, session)
-              : false;
+            : current?.failedAction === 'fork'
+              ? get().actions.fork(api, session)
+              : current?.failedAction === 'remove'
+                ? get().actions.remove(api, session)
+                : false;
         },
         fold: (api, session) => finishChat(api, session, 'fold'),
+        fork: (api, session) => finishChat(api, session, 'fork'),
         remove: (api, session) => finishChat(api, session, 'remove'),
       },
     };

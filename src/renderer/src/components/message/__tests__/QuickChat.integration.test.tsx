@@ -21,7 +21,7 @@ vi.mock('@/components/extensions/useExtensionComponentsWrapper', () => ({
 vi.mock('../CopyMessageButton', () => ({ CopyMessageButton: () => null }));
 vi.mock('../UsageInfo', () => ({ UsageInfo: () => null }));
 vi.mock('@/hooks/useClickOutside', () => ({ useClickOutside: () => undefined }));
-vi.mock('@/hooks/useParsedContent', () => ({ useParsedContent: (_baseDir: string, content: string) => <span>{content}</span> }));
+vi.mock('@/hooks/useParsedContent', () => ({ useParsedContent: (_baseDir: string, content: string) => (content ? <span>{content}</span> : null) }));
 vi.mock('focus-trap-react', () => ({ FocusTrap: ({ children }: { children: React.ReactNode }) => children }));
 
 const baseDir = '/project';
@@ -38,18 +38,6 @@ const answeredChat = (): QuickChat => ({
   anchor: { text: 'selected answer text', offset: 0, prefix: '', suffix: '' },
   turns: [{ id: 'a', role: 'assistant', content: '**first answer**', createdAt: '' }],
 });
-const setupHighlights = () => {
-  class TestHighlight extends Set<Range> {
-    constructor(...ranges: Range[]) {
-      super(ranges);
-    }
-  }
-  vi.stubGlobal('Highlight', TestHighlight);
-  const highlights = { highlights: new Map<string, Set<Range>>() };
-  vi.stubGlobal('CSS', highlights);
-  return highlights;
-};
-
 beforeEach(() => {
   reset();
   vi.clearAllMocks();
@@ -61,6 +49,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   window.getSelection()?.removeAllRanges();
+  vi.restoreAllMocks();
 });
 
 describe('quick chat renderer integration', () => {
@@ -187,70 +176,6 @@ describe('quick chat renderer integration', () => {
     expect(useQuickChatStore.getState().openSession?.chatId).toBe('c1');
   });
 
-  it('renders an answered anchored chat highlight and removes it on unmount', () => {
-    const css = setupHighlights();
-    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(baseDir, taskId)]: [answeredChat()] } });
-    const view = render(<ResponseMessageBlock baseDir={baseDir} message={response(true)} allFiles={[]} renderMarkdown={false} hideMessageBar />, {
-      wrapper: provider,
-    });
-    const highlights = css.highlights.get('quick-chat');
-    expect(highlights?.size).toBe(1);
-    expect([...highlights!][0].toString()).toBe('selected answer text');
-    view.unmount();
-    expect(css.highlights.get('quick-chat')?.size ?? 0).toBe(0);
-  });
-
-  it('does not highlight an unanswered anchored chat', () => {
-    const css = setupHighlights();
-    const chat = { ...answeredChat(), turns: [] };
-    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(baseDir, taskId)]: [chat] } });
-    render(<ResponseMessageBlock baseDir={baseDir} message={response(true)} allFiles={[]} renderMarkdown={false} hideMessageBar />, { wrapper: provider });
-    expect(css.highlights.get('quick-chat')?.size ?? 0).toBe(0);
-  });
-
-  it('restores the highlight when an answered chat is remounted', () => {
-    const css = setupHighlights();
-    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(baseDir, taskId)]: [answeredChat()] } });
-    const view = render(<ResponseMessageBlock baseDir={baseDir} message={response(true)} allFiles={[]} renderMarkdown={false} hideMessageBar />, {
-      wrapper: provider,
-    });
-    view.unmount();
-    render(<ResponseMessageBlock baseDir={baseDir} message={response(true)} allFiles={[]} renderMarkdown={false} hideMessageBar />, { wrapper: provider });
-    expect(css.highlights.get('quick-chat')?.size).toBe(1);
-  });
-
-  it('draws stretched bands outside observed content and opens on click with no tooltip', async () => {
-    const css = setupHighlights();
-    const original = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
-    try {
-      Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(10, 10, 100, 20)] });
-      useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(baseDir, taskId)]: [answeredChat()] } });
-      const view = render(<ResponseMessageBlock baseDir={baseDir} message={response(true)} allFiles={[]} renderMarkdown={false} hideMessageBar />, {
-        wrapper: provider,
-      });
-      const content = screen.getByText('selected answer text');
-      content.style.lineHeight = '40px';
-      content.style.fontSize = '16px';
-      fireEvent(window, new Event('resize'));
-      await waitFor(() => expect(document.querySelector('.quick-chat-highlight-rect')).toHaveStyle({ height: '40px', top: '0px' }));
-      const band = document.querySelector('.quick-chat-highlight-rect') as HTMLElement;
-      expect(band.closest('[data-response-content]')).toBeNull();
-      fireEvent.mouseMove(content, { clientX: 20, clientY: 2 });
-      expect(content.closest('[data-response-content]')).toHaveStyle({ cursor: 'pointer' });
-      expect(screen.queryByText('first answer', { selector: 'strong' })).not.toBeInTheDocument();
-      fireEvent.click(content, { clientX: 20, clientY: 2 });
-      expect(useQuickChatStore.getState().openSession?.chatId).toBe('c1');
-      view.unmount();
-      expect(css.highlights.get('quick-chat')?.size ?? 0).toBe(0);
-    } finally {
-      if (original) {
-        Object.defineProperty(Range.prototype, 'getClientRects', original);
-      } else {
-        delete (Range.prototype as unknown as { getClientRects?: unknown }).getClientRects;
-      }
-    }
-  });
-
   it('does neither for Alt without a quick-chat provider', () => {
     const quote = vi.fn();
     render(<ResponseMessageBlock baseDir={baseDir} message={response(true)} allFiles={[]} renderMarkdown={false} hideMessageBar onQuoteSelection={quote} />);
@@ -325,46 +250,6 @@ describe('quick chat renderer integration', () => {
     expect(useQuickChatStore.getState().openSession?.key).toBe(session.key);
     expect(useQuickChatStore.getState().operations[session.key]?.draft).toBe('draft');
     expect(api.sendQuickChatMessage).toHaveBeenCalledTimes(1);
-  });
-
-  it('drawing bands does not reanchor observed content', async () => {
-    const css = setupHighlights();
-    const set = vi.spyOn(css.highlights, 'set');
-    const original = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
-    let view: { unmount: () => void } | undefined;
-    try {
-      Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(10, 10, 100, 20)] });
-      useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(baseDir, taskId)]: [answeredChat()] } });
-      view = render(<ResponseMessageBlock baseDir={baseDir} message={response(true)} allFiles={[]} renderMarkdown={false} hideMessageBar />, {
-        wrapper: provider,
-      });
-      const layer = document.querySelector('.quick-chat-highlight-layer')!;
-      expect(layer.querySelector('.quick-chat-highlight-rect')).toBeInTheDocument();
-      const calls = set.mock.calls.length;
-      layer.append(document.createElement('div'));
-      await act(async () => {
-        await new Promise((resolve) => window.setTimeout(resolve, 40));
-      });
-      expect(set).toHaveBeenCalledTimes(calls);
-      fireEvent.mouseMove(screen.getByText('selected answer text'), { clientX: 20, clientY: 20 });
-      expect(screen.queryByRole('tooltip')).toBeNull();
-    } finally {
-      view?.unmount();
-      if (original) {
-        Object.defineProperty(Range.prototype, 'getClientRects', original);
-      } else {
-        delete (Range.prototype as unknown as { getClientRects?: unknown }).getClientRects;
-      }
-    }
-  });
-
-  it('updates an anchored highlight when response content mutates', async () => {
-    const css = setupHighlights();
-    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(baseDir, taskId)]: [answeredChat()] } });
-    render(<ResponseMessageBlock baseDir={baseDir} message={response(true)} allFiles={[]} renderMarkdown={false} hideMessageBar />, { wrapper: provider });
-    const content = screen.getByText('selected answer text').firstChild as Text;
-    content.textContent = 'selected   answer text';
-    await waitFor(() => expect([...css.highlights.get('quick-chat')!][0].toString()).toBe('selected   answer text'));
   });
 
   it('renders the modal for the seeded session', () => {

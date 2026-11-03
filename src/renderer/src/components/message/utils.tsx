@@ -1,4 +1,7 @@
 import { Fragment, ReactNode } from 'react';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkRehype from 'remark-rehype';
 import ReactMarkdown from 'react-markdown';
 import { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -16,11 +19,17 @@ import {
   Message,
   ResponseMessage,
   ToolMessage,
+  QuickChat,
 } from '@common/types';
+
+import { QuickChatMark } from '../quick-chat/QuickChatMark';
+import { hastText, locatePassages, rehypeQuickChatMarks, type MarkRange } from '../quick-chat/marks';
 
 import { CompactionSnippetBlock } from './CompactionSnippetBlock';
 import { CustomCommandBashBlock } from './CustomCommandBashBlock';
 import { ThinkingAnswerBlock } from './ThinkingAnswerBlock';
+
+import type { Root } from 'hast';
 
 import { CodeBlock } from '@/components/common/CodeBlock';
 import { MermaidDiagram } from '@/components/common/MermaidDiagram';
@@ -47,6 +56,7 @@ const ALL_FENCES = [
 export const REMARK_PLUGINS = [remarkGfm, remarkMath];
 export const REHYPE_PLUGINS = [rehypeKatex];
 export const MARKDOWN_COMPONENTS: Components = {
+  mark: QuickChatMark,
   h1: (props) => <h1 className="text-2xl font-bold my-4 first:mt-0 last:mb-0" {...props} />,
   h2: (props) => <h2 className="text-xl font-bold my-3 first:mt-0 last:mb-0" {...props} />,
   h3: (props) => <h3 className="text-lg font-bold my-2 first:mt-0 last:mb-0" {...props} />,
@@ -96,23 +106,34 @@ export const parseMessageContent = (
   renderMarkdown = false,
   renderThinking = true,
   reasoning?: string | null,
+  highlightedChats: QuickChat[] = [],
 ) => {
   // Use the reasoning property directly if available
   if (reasoning) {
     if (renderThinking) {
-      return <ThinkingAnswerBlock thinking={reasoning} answer={content} baseDir={baseDir} allFiles={allFiles} renderMarkdown={renderMarkdown} />;
+      return (
+        <ThinkingAnswerBlock
+          thinking={reasoning}
+          answer={content}
+          baseDir={baseDir}
+          allFiles={allFiles}
+          renderMarkdown={renderMarkdown}
+          highlightedChats={highlightedChats}
+        />
+      );
     } else {
-      return parseMessageContent(baseDir, content || reasoning, allFiles, renderMarkdown);
+      return parseMessageContent(baseDir, content || reasoning, allFiles, renderMarkdown, true, undefined, content ? highlightedChats : []);
     }
   }
 
   // Fallback: check if the content matches the thinking/answer format (for legacy messages)
-  const thinkingAnswerContent = parseThinkingAnswerFormat(content, baseDir, allFiles, renderMarkdown, renderThinking);
+  const thinkingAnswerContent = parseThinkingAnswerFormat(content, baseDir, allFiles, renderMarkdown, renderThinking, highlightedChats);
   if (thinkingAnswerContent) {
     return thinkingAnswerContent;
   }
 
   const parts: ReactNode[] = [];
+  const markSegments: { text: string; apply: (ranges: MarkRange[]) => void }[] = [];
   const lines = content.split('\n');
   let currentText = '';
   let isInCodeBlock = false;
@@ -145,11 +166,32 @@ export const parseMessageContent = (
         // into markdown hard-break spacing so they render as real line breaks
         // instead of visible backslash text with collapsed lines.
         const markdownContent = currentText.replace(/\\{1,2}[ \t]*\n/g, '  \n').trimEnd();
+        const text = normalizeListBlocks(markdownContent);
+        const index = parts.length;
         parts.push(
-          <ReactMarkdown key={parts.length} remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
-            {normalizeListBlocks(markdownContent)}
+          <ReactMarkdown key={index} remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
+            {text}
           </ReactMarkdown>,
         );
+        if (highlightedChats.length) {
+          const processor = unified().use(remarkParse).use(REMARK_PLUGINS).use(remarkRehype, { allowDangerousHtml: true }).use(REHYPE_PLUGINS);
+          const tree = processor.runSync(processor.parse(text)) as Root;
+          markSegments.push({
+            text: hastText(tree),
+            apply: (ranges) => {
+              parts[index] = (
+                <ReactMarkdown
+                  key={index}
+                  remarkPlugins={REMARK_PLUGINS}
+                  rehypePlugins={[...REHYPE_PLUGINS, [rehypeQuickChatMarks, { ranges }]]}
+                  components={MARKDOWN_COMPONENTS}
+                >
+                  {text}
+                </ReactMarkdown>
+              );
+            },
+          });
+        }
       } else {
         parts.push(currentText.trimEnd());
       }
@@ -159,11 +201,28 @@ export const parseMessageContent = (
 
   const processCodeBlock = () => {
     if (codeContent.length > 0) {
+      const code = codeContent.join('\n').trim();
+      const capturedLanguage = language;
+      const capturedFile = currentFile;
+      const capturedComplete = foundClosingFence;
+      const index = parts.length;
       parts.push(
-        <CodeBlock key={parts.length} baseDir={baseDir} language={language} file={currentFile} isComplete={foundClosingFence}>
-          {codeContent.join('\n').trim()}
+        <CodeBlock key={index} baseDir={baseDir} language={capturedLanguage} file={capturedFile} isComplete={capturedComplete}>
+          {code}
         </CodeBlock>,
       );
+      if (renderMarkdown && highlightedChats.length) {
+        markSegments.push({
+          text: code,
+          apply: (ranges) => {
+            parts[index] = (
+              <CodeBlock key={index} baseDir={baseDir} language={capturedLanguage} file={capturedFile} isComplete={capturedComplete} quickChatRanges={ranges}>
+                {code}
+              </CodeBlock>
+            );
+          },
+        });
+      }
       codeContent = [];
       language = '';
       currentFile = undefined;
@@ -358,6 +417,12 @@ export const parseMessageContent = (
     processTextBlock();
   }
 
+  if (markSegments.length) {
+    const texts = markSegments.map(({ text }) => text);
+    const ranges = locatePassages(texts, highlightedChats);
+    ranges.forEach((segmentRanges, index) => markSegments[index]?.apply(segmentRanges));
+  }
+
   return parts;
 };
 
@@ -367,6 +432,7 @@ export const parseThinkingAnswerFormat = (
   allFiles: string[] = [],
   renderMarkdown = false,
   renderThinking = true,
+  highlightedChats: QuickChat[] = [],
 ): ReactNode | null => {
   // Check for the thinking section first
   const thinkingRegex = /[-]{3,}\s*\n\s*►\s*\*\*THINKING\*\*\s*\n\s*([\s\S]*?)(?:\s*[-]{3,}\s*\n\s*►\s*\*\*ANSWER\*\*|$)/i;
@@ -382,9 +448,16 @@ export const parseThinkingAnswerFormat = (
     const answer = answerMatch && answerMatch[1].trim();
 
     return renderThinking ? (
-      <ThinkingAnswerBlock thinking={thinking} answer={answer} baseDir={baseDir} allFiles={allFiles} renderMarkdown={renderMarkdown} />
+      <ThinkingAnswerBlock
+        thinking={thinking}
+        answer={answer}
+        baseDir={baseDir}
+        allFiles={allFiles}
+        renderMarkdown={renderMarkdown}
+        highlightedChats={highlightedChats}
+      />
     ) : (
-      parseMessageContent(baseDir, answer || thinking, allFiles, renderMarkdown)
+      parseMessageContent(baseDir, answer || thinking, allFiles, renderMarkdown, true, undefined, answer ? highlightedChats : [])
     );
   }
 
