@@ -1,4 +1,5 @@
 import { clsx } from 'clsx';
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FaRegUser } from 'react-icons/fa';
 import { RiRobot2Line } from 'react-icons/ri';
@@ -7,13 +8,19 @@ import { QuickChatMarkdown } from './QuickChatMarkdown';
 
 import type { QuickChatTurn } from '@common/types';
 
+import { useMessageSelection } from '@/hooks/useMessageSelection';
+
 type Props = {
   turn?: QuickChatTurn;
   explain?: boolean;
   thinking?: boolean;
+  onQuoteSelection?: (text: string) => void;
 };
 
-export const QuickChatTurnMessage = ({ turn, explain = false, thinking = false }: Props) => {
+export const QuickChatTurnMessage = ({ turn, explain = false, thinking = false, onQuoteSelection }: Props) => {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const selectable = !!turn && turn.role === 'assistant' && !thinking && turn.kind !== 'explain';
+  const { selectionMode, onMouseDown } = useMessageSelection({ contentRef, onQuote: selectable ? onQuoteSelection : undefined });
   const { t } = useTranslation();
   const role = turn?.role ?? 'assistant';
 
@@ -34,7 +41,9 @@ export const QuickChatTurnMessage = ({ turn, explain = false, thinking = false }
         ) : turn?.kind === 'explain' ? (
           <span>{t('quickChat.explain')}</span>
         ) : turn ? (
-          <QuickChatMarkdown content={turn.content} />
+          <div ref={contentRef} onMouseDown={onMouseDown} className={clsx(selectionMode && 'quote-selection-source')}>
+            <QuickChatMarkdown content={turn.content} />
+          </div>
         ) : null}
         {turn?.truncated && <div className="text-xs text-text-muted">{t('quickChat.truncated')}</div>}
       </div>

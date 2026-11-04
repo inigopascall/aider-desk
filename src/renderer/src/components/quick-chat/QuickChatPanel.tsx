@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
 import { MdClose, MdDeleteOutline, MdSend, MdMergeType, MdCallSplit } from 'react-icons/md';
+import { FaRegUser } from 'react-icons/fa';
 
 import { QuickChatTurnMessage } from './QuickChatTurnMessage';
 import { QuickChatPassage } from './QuickChatPassage';
@@ -13,6 +14,9 @@ import type { QuickChat, QuickChatTurn } from '@common/types';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useApi } from '@/contexts/ApiContext';
 import { useQuickChatStore, type QuickChatOperation, QuickChatSession } from '@/stores/quickChatStore';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { useResponsive } from '@/hooks/useResponsive';
+import { appendQuoteToDraft } from '@/utils/quote-text';
 
 type Props = { session: QuickChatSession; chat?: QuickChat; operation?: QuickChatOperation };
 
@@ -22,7 +26,18 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
   const ref = useRef<HTMLTextAreaElement>(null);
   const turnsRef = useRef<HTMLDivElement>(null);
   const actions = useQuickChatStore((state) => state.actions);
+  const quoteSelection = (text: string) => {
+    const currentDraft = useQuickChatStore.getState().operations[session.key]?.draft ?? '';
+    actions.setDraft(session.key, appendQuoteToDraft(currentDraft, text));
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      const end = ref.current?.value.length ?? 0;
+      ref.current?.setSelectionRange(end, end);
+    });
+  };
   const [confirm, setConfirm] = useState<null | 'delete' | 'fold' | 'fork'>(null);
+  const submitOnEnter = useSettingsStore((state) => state.settings?.promptBehavior.submitOnEnter ?? false);
+  const { isMobile } = useResponsive();
   const pending = operation?.pending ?? false;
   const turns = [...(chat?.turns ?? []), ...(operation?.optimisticTurn ? [operation.optimisticTurn] : [])];
   const assistant = [...turns].reverse().find((turn) => turn.role === 'assistant');
@@ -120,7 +135,7 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
           {turns.map((turn: QuickChatTurn, index) => {
             const explain = turn.role === 'assistant' && turns[index - 1]?.role === 'user' && turns[index - 1]?.kind === 'explain';
 
-            return <QuickChatTurnMessage key={turn.id} turn={turn} explain={explain} />;
+            return <QuickChatTurnMessage key={turn.id} turn={turn} explain={explain} onQuoteSelection={quoteSelection} />;
           })}
           {pending && <QuickChatTurnMessage thinking />}
 
@@ -133,27 +148,58 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
             </div>
           )}
         </div>
-        <div className="flex gap-2 border-t border-bg-tertiary-strong p-3">
-          <textarea
-            ref={ref}
-            aria-label={t('quickChat.input')}
-            value={operation?.draft ?? ''}
-            placeholder={t('quickChat.placeholder')}
-            onChange={(e) => actions.setDraft(session.key, e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                send();
-              }
-            }}
-            className="min-h-16 flex-1 resize-none border border-border-dark-light bg-bg-primary p-2 text-xs placeholder:text-xs text-text-primary scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth"
-          />
-          <QuickChatIconButton
-            label={t('quickChat.send')}
-            disabled={pending || (!pendingInitial && !operation?.draft.trim())}
-            onClick={() => send()}
-            icon={<MdSend className="h-4 w-4" />}
-          />
+        <div className="flex items-start gap-2 p-4">
+          <div className="mt-[3px] shrink-0">
+            <FaRegUser className="h-3.5 w-3.5 text-text-tertiary" />
+          </div>
+          <div className="relative min-w-0 flex-1 rounded-md bg-bg-secondary">
+            <textarea
+              ref={ref}
+              aria-label={t('quickChat.input')}
+              value={operation?.draft ?? ''}
+              placeholder={t('quickChat.placeholder')}
+              onChange={(e) => actions.setDraft(session.key, e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.altKey || e.metaKey) {
+                  return;
+                }
+
+                if (isMobile) {
+                  return;
+                }
+
+                if (e.ctrlKey) {
+                  e.preventDefault();
+                  if (e.shiftKey || !submitOnEnter) {
+                    send();
+                    return;
+                  }
+
+                  const value = e.currentTarget.value;
+                  const start = e.currentTarget.selectionStart;
+                  const end = e.currentTarget.selectionEnd;
+                  const nextValue = `${value.slice(0, start)}\n${value.slice(end)}`;
+                  actions.setDraft(session.key, nextValue);
+                  requestAnimationFrame(() => {
+                    ref.current?.focus();
+                    ref.current?.setSelectionRange(start + 1, start + 1);
+                  });
+                  return;
+                }
+
+                if (!e.shiftKey && submitOnEnter) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+              className="block w-full min-h-16 resize-none !border-0 bg-transparent p-2 pr-10 text-xs placeholder:text-xs text-text-primary focus:!outline-none focus:!ring-0 focus:!shadow-none focus:!border-0 scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth"
+            />
+            <div className="absolute right-2 top-1.5">
+              {!!operation?.draft.trim() && (
+                <QuickChatIconButton label={t('quickChat.send')} disabled={pending} onClick={() => send()} icon={<MdSend className="h-4 w-4" />} />
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

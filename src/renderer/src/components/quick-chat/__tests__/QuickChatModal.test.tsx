@@ -10,6 +10,7 @@ import { createMockApi } from '@/__tests__/mocks/api';
 import { useApi } from '@/contexts/ApiContext';
 import { getQuickChatTaskKey, useQuickChatStore } from '@/stores/quickChatStore';
 import { useProjectStore } from '@/stores/projectStore';
+import { useSettingsStore } from '@/stores/settingsStore';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/contexts/ApiContext', () => ({ useApi: vi.fn() }));
@@ -26,7 +27,15 @@ vi.mock('@/components/common/ConfirmDialog', () => ({
 
 let api = createMockApi();
 const context = { baseDir: '/project', taskId: 'task-1', api };
-const reset = () => useQuickChatStore.setState({ chatsByTask: {}, loadState: {}, loadErrors: {}, sessions: {}, openSession: null, operations: {} });
+const reset = () =>
+  useQuickChatStore.setState({
+    chatsByTask: {},
+    loadState: {},
+    loadErrors: {},
+    sessions: {},
+    openSession: null,
+    operations: {},
+  });
 const renderModal = () =>
   render(
     <QuickChatContext.Provider value={context}>
@@ -48,6 +57,7 @@ const chat: QuickChat = {
 beforeEach(() => {
   reset();
   useProjectStore.setState({ projectTasksMap: new Map() });
+  useSettingsStore.setState({ settings: null });
   vi.clearAllMocks();
   api = createMockApi();
   context.api = api;
@@ -74,10 +84,126 @@ describe('QuickChatModal', () => {
     fireEvent.change(input, { target: { value: 'hello' } });
     fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
     expect(api.sendQuickChatMessage).not.toHaveBeenCalled();
-    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     await waitFor(() =>
       expect(api.sendQuickChatMessage).toHaveBeenCalledWith(context.baseDir, context.taskId, expect.objectContaining({ messageId: 'm1', text: 'hello' })),
     );
+  });
+
+  it('does not submit default Enter, submits Ctrl+Enter, and preserves Shift+Enter', async () => {
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    renderModal();
+    const input = screen.getByLabelText('quickChat.input');
+    fireEvent.change(input, { target: { value: 'hello' } });
+    const defaultEnter = fireEvent.keyDown(input, { key: 'Enter' });
+    expect(defaultEnter).toBe(true);
+    expect(api.sendQuickChatMessage).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(api.sendQuickChatMessage).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(api.sendQuickChatMessage).toHaveBeenCalled());
+  });
+
+  it('submits Enter when submitOnEnter is enabled', async () => {
+    useSettingsStore.setState({ settings: { promptBehavior: { submitOnEnter: true } } as never });
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    renderModal();
+    const input = screen.getByLabelText('quickChat.input');
+    fireEvent.change(input, { target: { value: 'hello' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.sendQuickChatMessage).toHaveBeenCalled());
+  });
+
+  it('inserts a Ctrl+Enter newline at the selection when submitOnEnter is enabled', () => {
+    useSettingsStore.setState({ settings: { promptBehavior: { submitOnEnter: true } } as never });
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    renderModal();
+    const input = screen.getByLabelText('quickChat.input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'abcd' } });
+    input.setSelectionRange(1, 3);
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    expect(api.sendQuickChatMessage).not.toHaveBeenCalled();
+    expect(input).toHaveValue('a\nd');
+  });
+
+  it('submits Ctrl+Shift+Enter for either setting and never submits during IME composition', async () => {
+    for (const submitOnEnter of [false, true]) {
+      reset();
+      useSettingsStore.setState({ settings: { promptBehavior: { submitOnEnter } } as never });
+      useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+      const view = renderModal();
+      const input = screen.getByLabelText('quickChat.input');
+      fireEvent.change(input, { target: { value: 'hello' } });
+      fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(api.sendQuickChatMessage).toHaveBeenCalled());
+      view.unmount();
+      api.sendQuickChatMessage.mockClear();
+      reset();
+      useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+      const composingView = renderModal();
+      const composingInput = screen.getByLabelText('quickChat.input');
+      fireEvent.change(composingInput, { target: { value: 'hello' } });
+      fireEvent.keyDown(composingInput, { key: 'Enter', ctrlKey: true, isComposing: true });
+      expect(api.sendQuickChatMessage).not.toHaveBeenCalled();
+      composingView.unmount();
+    }
+  });
+
+  it('quotes a Ctrl-dragged assistant answer into the focused draft', async () => {
+    useQuickChatStore.setState({
+      chatsByTask: {
+        [getQuickChatTaskKey(context.baseDir, context.taskId)]: [{ ...chat, turns: [{ ...chat.turns[1], content: 'answer' }] }],
+      },
+    });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
+    renderModal();
+    const input = screen.getByLabelText('quickChat.input');
+    fireEvent.change(input, { target: { value: 'draft' } });
+    const answer = screen.getByText('answer');
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(answer);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.mouseDown(answer, { ctrlKey: true });
+    fireEvent.mouseUp(window, { ctrlKey: true });
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(input).toHaveValue('draft\n\n> answer\n\n');
+    expect(input).toHaveFocus();
+    expect((input as HTMLTextAreaElement).selectionStart).toBe((input as HTMLTextAreaElement).value.length);
+    expect(api.sendQuickChatMessage).not.toHaveBeenCalled();
+    expect(useQuickChatStore.getState().openSession).not.toBeNull();
+  });
+
+  it('does not quote user turns or Ctrl-free selections', () => {
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
+    renderModal();
+    const input = screen.getByLabelText('quickChat.input');
+    const answer = screen.getByText('answer');
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(answer);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.mouseDown(answer, { ctrlKey: false });
+    fireEvent.mouseUp(window, { ctrlKey: false });
+    expect(input).toHaveValue('');
+    fireEvent.mouseDown(document.querySelector('[data-quick-chat-turn="user"] [data-quick-chat-turn-box]')!, { ctrlKey: true });
+    fireEvent.mouseUp(window, { ctrlKey: true });
+    expect(input).toHaveValue('');
+  });
+
+  it('shows the send button only for nonblank drafts within the composer', () => {
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    renderModal();
+    const input = screen.getByLabelText('quickChat.input');
+    const composer = input.parentElement!;
+    expect(within(composer).queryByLabelText('quickChat.send')).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: '  text  ' } });
+    const send = within(composer).getByLabelText('quickChat.send');
+    expect(send).toBeInTheDocument();
+    expect(send.querySelector('svg')).toHaveClass('h-4', 'w-4');
   });
 
   it('shows a sanitized error, keeps the draft, and retries', async () => {
@@ -87,7 +213,7 @@ describe('QuickChatModal', () => {
     renderModal();
     const input = screen.getByLabelText('quickChat.input');
     fireEvent.change(input, { target: { value: 'retry me' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('failed'));
     expect(input).toHaveValue('retry me');
     rejected.mockResolvedValue({ ...chat, id: 'c2' });
@@ -152,7 +278,7 @@ describe('QuickChatModal', () => {
   it('confirms an anchored explanation with empty Enter', async () => {
     useQuickChatStore.getState().actions.startExplanation(api, context.baseDir, context.taskId, 'm1', chat.anchor!);
     renderModal();
-    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter', ctrlKey: true });
     await waitFor(() => expect(api.sendQuickChatMessage).toHaveBeenCalledWith(context.baseDir, context.taskId, { messageId: 'm1', anchor: chat.anchor }));
   });
   it('sends a typed first question with its anchor', async () => {
@@ -160,7 +286,7 @@ describe('QuickChatModal', () => {
     renderModal();
     const input = screen.getByLabelText('quickChat.input');
     fireEvent.change(input, { target: { value: 'what is this?' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     await waitFor(() =>
       expect(api.sendQuickChatMessage).toHaveBeenCalledWith(context.baseDir, context.taskId, {
         messageId: 'm1',
@@ -190,7 +316,7 @@ describe('QuickChatModal', () => {
     renderModal();
     const input = screen.getByLabelText('quickChat.input');
     fireEvent.change(input, { target: { value: 'optimistic question' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     expect(screen.getByText('optimistic question').tagName).toBe('P');
     expect(screen.getByText('optimistic question').closest('[data-quick-chat-turn-box]')).not.toHaveClass('font-bold');
     expect(screen.getByText('optimistic question').closest('strong')).not.toBeInTheDocument();
@@ -300,7 +426,7 @@ describe('QuickChatModal', () => {
     useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
     renderModal();
     fireEvent.change(screen.getByLabelText('quickChat.input'), { target: { value: 'question' } });
-    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter', ctrlKey: true });
     const status = screen.getByRole('status');
     expect(status).toHaveClass('flex', 'items-start');
     expect(status.firstElementChild?.querySelector('svg')).toHaveClass('h-4', 'w-4', 'text-text-muted');
@@ -313,7 +439,7 @@ describe('QuickChatModal', () => {
     useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
     const view = renderModal();
     fireEvent.change(screen.getByLabelText('quickChat.input'), { target: { value: 'next' } });
-    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter', ctrlKey: true });
     expect(screen.getByLabelText('quickChat.fork')).toBeDisabled();
     view.unmount();
     reset();
@@ -392,7 +518,7 @@ describe('QuickChatModal', () => {
     useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
     const view = renderModal();
     fireEvent.change(screen.getByLabelText('quickChat.input'), { target: { value: 'next' } });
-    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('quickChat.input'), { key: 'Enter', ctrlKey: true });
     expect(screen.getByLabelText('quickChat.fold')).toBeDisabled();
     view.unmount();
     reset();

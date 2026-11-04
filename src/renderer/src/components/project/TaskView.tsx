@@ -76,6 +76,7 @@ import { getSessionKey, useTerminalVisible, toggleTerminalVisible, setTerminalVi
 import { usePendingMessageScroll } from '@/components/task-navigation/hooks';
 import { TopicMapModal } from '@/components/task-navigation/TopicMapModal';
 import { QuickChatProvider } from '@/components/quick-chat/QuickChatProvider';
+import { appendQuoteToDraft } from '@/utils/quote-text';
 
 type AddFileDialogOptions = {
   readOnly: boolean;
@@ -859,13 +860,7 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
         return;
       }
 
-      const quote = trimmedText
-        .split(/\r\n?|\n/)
-        .map((line) => (line ? `> ${line}` : '>'))
-        .join('\n');
-      const draft = promptField.getValue();
-      const separator = !draft || draft.endsWith('\n\n') ? '' : draft.endsWith('\n') ? '\n' : '\n\n';
-      promptField.setText(`${draft}${separator}${quote}\n\n`);
+      promptField.setText(appendQuoteToDraft(promptField.getValue(), selectedText));
     }, []);
 
     const handleAutonomyModeChanged = useCallback(

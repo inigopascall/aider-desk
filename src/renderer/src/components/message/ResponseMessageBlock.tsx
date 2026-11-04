@@ -1,5 +1,5 @@
 import { clsx } from 'clsx';
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { LuWorkflow } from 'react-icons/lu';
 import { RiRobot2Line } from 'react-icons/ri';
 import { ResponseMessage, getWorkflowColor, type QuickChat } from '@common/types';
@@ -12,35 +12,8 @@ import { QuickChatUnderlines } from '../quick-chat/QuickChatUnderlines';
 import { MessageBar } from './MessageBar';
 
 import { useParsedContent } from '@/hooks/useParsedContent';
+import { useMessageSelection, flashQuoteSelection } from '@/hooks/useMessageSelection';
 import { getQuickChatTaskKey, useQuickChatStore } from '@/stores/quickChatStore';
-
-const flashQuoteSelection = (range: Range, explain = false) => {
-  if (!range.getClientRects) {
-    return;
-  }
-
-  const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
-  if (rects.length === 0) {
-    return;
-  }
-
-  const overlay = document.createElement('div');
-  overlay.className = `quote-selection-fade${explain ? ' explain-selection-fade' : ''}`;
-  overlay.setAttribute('aria-hidden', 'true');
-
-  rects.forEach((rect) => {
-    const child = document.createElement('div');
-    child.className = 'quote-selection-fade-rect';
-    child.style.left = `${rect.left}px`;
-    child.style.top = `${rect.top}px`;
-    child.style.width = `${rect.width}px`;
-    child.style.height = `${rect.height}px`;
-    overlay.appendChild(child);
-  });
-
-  document.body.appendChild(overlay);
-  window.setTimeout(() => overlay.remove(), 180);
-};
 
 type Props = {
   baseDir: string;
@@ -72,10 +45,8 @@ export const ResponseMessageBlock = ({
   onQuoteSelection,
 }: Props) => {
   const contentRef = useRef<HTMLDivElement>(null);
-  const suppressAltRelease = useRef(false);
   const quickChat = useQuickChat();
   const chats = useQuickChatStore((state) => state.chatsByTask[getQuickChatTaskKey(quickChat?.baseDir ?? '', quickChat?.taskId ?? '')]);
-  const [selectionMode, setSelectionMode] = useState<'quote' | 'explain' | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const baseClasses = 'rounded-md max-w-full text-xs bg-bg-secondary text-text-primary';
 
@@ -108,93 +79,22 @@ export const ResponseMessageBlock = ({
 
   const parsedContent = useParsedContent(baseDir, message.content, allFiles, renderMarkdown, showThinking, message.reasoning, answered);
 
-  const handleMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0) {
-      return;
-    }
-    if (event.ctrlKey && onQuoteSelection) {
-      setSelectionMode('quote');
-    } else if (event.altKey && !event.ctrlKey && quickChat && message.finished === true) {
-      setSelectionMode('explain');
-      suppressAltRelease.current = true;
-    }
-  };
-
-  useEffect(() => {
-    const handleAltKeyUp = (event: KeyboardEvent) => {
-      if (event.key === 'Alt' && suppressAltRelease.current) {
-        event.preventDefault();
-        suppressAltRelease.current = false;
-      }
-    };
-    window.addEventListener('keyup', handleAltKeyUp, true);
-    return () => window.removeEventListener('keyup', handleAltKeyUp, true);
-  }, []);
-
-  useEffect(() => {
-    if (!selectionMode) {
-      return undefined;
-    }
-
-    const cancel = () => setSelectionMode(null);
-    const handleMouseUp = (event: globalThis.MouseEvent) => {
-      const mode = selectionMode;
-      setSelectionMode(null);
-      if ((mode === 'quote' && !event.ctrlKey) || (mode === 'explain' && (!event.altKey || event.ctrlKey)) || !mode) {
-        return;
-      }
-
-      const selection = window.getSelection();
-      if (!selection || selection.isCollapsed !== false || selection.rangeCount === 0) {
-        return;
-      }
-
-      const range = selection.getRangeAt(0);
-      const content = contentRef.current;
-      if (!content || !content.contains(selection.anchorNode) || !content.contains(selection.focusNode)) {
-        return;
-      }
-
-      const selectedText = selection.toString().trim();
-      if (!selectedText) {
-        return;
-      }
-
-      if (mode === 'quote') {
-        flashQuoteSelection(range);
-        onQuoteSelection?.(selectedText);
-      } else if (quickChat && message.finished === true) {
-        const anchor = captureQuickChatAnchor(content, range);
-        if (!anchor) {
-          return;
-        }
-        flashQuoteSelection(range, true);
-        selection.removeAllRanges();
-        useQuickChatStore.getState().actions.startExplanation(quickChat.api, quickChat.baseDir, quickChat.taskId, message.id, anchor);
-      }
-    };
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.key === 'Control' || (event.key === 'Alt' && selectionMode === 'explain')) {
-        cancel();
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        cancel();
-      }
-    };
-
-    window.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('blur', cancel);
-    window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('mouseup', handleMouseUp);
-      window.removeEventListener('blur', cancel);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [selectionMode, onQuoteSelection, quickChat, message.id, message.finished]);
+  const { selectionMode, onMouseDown: handleMouseDown } = useMessageSelection({
+    contentRef,
+    onQuote: onQuoteSelection,
+    onExplain:
+      quickChat && message.finished === true
+        ? (range, content, selection) => {
+            const anchor = captureQuickChatAnchor(content, range);
+            if (!anchor) {
+              return;
+            }
+            flashQuoteSelection(range, true);
+            selection.removeAllRanges();
+            useQuickChatStore.getState().actions.startExplanation(quickChat.api, quickChat.baseDir, quickChat.taskId, message.id, anchor);
+          }
+        : undefined,
+  });
 
   if (!parsedContent || (Array.isArray(parsedContent) && parsedContent.length === 0)) {
     return null;
