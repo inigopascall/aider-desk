@@ -5,6 +5,7 @@ import {
   QUICK_CHAT_EXPLAIN_PROMPT,
   QUICK_CHAT_SYSTEM_PROMPT,
   buildExplainTurn,
+  turnsWithPassage,
   resolveStoredMessageId,
   flattenConversation,
   fitQuickChatContext,
@@ -33,6 +34,24 @@ describe('quick-chat context', () => {
     );
     expect(buildExplainTurn('first\n\nlast')).toBe(`${QUICK_CHAT_EXPLAIN_PROMPT}\n\n> first\n>\n> last`);
     expect(QUICK_CHAT_SYSTEM_PROMPT.split('\n\n')).toHaveLength(2);
+  });
+
+  it('quotes an anchored passage before a typed first question and preserves other turns', () => {
+    const chat = {
+      id: 'chat',
+      messageId: 'message',
+      anchor: { text: 'line one\nline two', offset: 0, prefix: '', suffix: '' },
+      createdAt: '',
+      updatedAt: '',
+      turns: [
+        { id: 'u1', role: 'user', content: 'my question', createdAt: '' },
+        { id: 'a1', role: 'assistant', content: 'answer', createdAt: '', model: 'model' },
+      ],
+    } as QuickChat;
+    expect(turnsWithPassage(chat).map(({ content }) => content)).toEqual(['> line one\n> line two\n\nmy question', 'answer']);
+    const explainTurns: QuickChat['turns'] = [{ ...chat.turns[0], kind: 'explain', content: 'explain' }, ...chat.turns.slice(1)];
+    expect(turnsWithPassage({ ...chat, turns: explainTurns })).toBe(explainTurns);
+    expect(turnsWithPassage({ ...chat, anchor: undefined })).toBe(chat.turns);
   });
 
   it('resolves stored message ids in the documented order', () => {
@@ -253,6 +272,11 @@ describe('fold helpers', () => {
       { id: `${id}-u`, role: 'user', content: `${id} user`, createdAt: '2024-01-01T00:00:00.000Z' },
       { id: `${id}-a`, role: 'assistant', content: `${id} assistant`, createdAt: '2024-01-01T00:00:01.000Z', model: 'test/model' },
     ],
+  });
+
+  it('folds an anchored typed question with its quoted passage', () => {
+    const anchored = { ...chat('x', 'reply'), anchor: { text: 'line one\nline two', offset: 0, prefix: '', suffix: '' } };
+    expect(buildFoldedMessages(anchored, 'reply')[0].content).toMatch(/^> line one\n> line two\n\n/);
   });
 
   it('tags every folded message with its source reply', () => {

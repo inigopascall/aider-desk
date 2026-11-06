@@ -9,6 +9,7 @@ import {
   flattenConversation,
   QUICK_CHAT_SYSTEM_PROMPT,
   buildExplainTurn,
+  turnsWithPassage,
   resolveQuickChatModel,
   resolveStoredMessageId,
   findFoldInsertionIndex,
@@ -277,7 +278,7 @@ export class QuickChatManager {
       const fitted = fitQuickChatContext({
         conversation,
         fileMessages,
-        turns: chat.turns.concat(userTurn).map(({ role, content }) => ({ role, content }) as ModelMessage),
+        turns: turnsWithPassage({ ...chat, turns: chat.turns.concat(userTurn) }).map(({ role, content }) => ({ role, content }) as ModelMessage),
         filesAfterConversation: profile?.includeContextFiles ?? true,
         maxInputTokens: this.dependencies.modelManager.getModelSettings(providerId, modelName)?.maxInputTokens,
       });

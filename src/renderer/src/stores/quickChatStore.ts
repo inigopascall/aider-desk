@@ -273,15 +273,25 @@ const store = createWithEqualityFn<QuickChatState>()(
             if (!session) {
               return { openSession: null };
             }
-            const current = operation(state, session.key);
-            if (session.anchor && !session.chatId && !current.request && !current.pending) {
-              const sessions = { ...state.sessions };
-              const operations = { ...state.operations };
-              delete sessions[session.key];
-              delete operations[session.key];
-              return { openSession: null, sessions, operations };
+            // Passages never sent are discarded, including ones left in other tabs.
+            const discarded = Object.values(state.sessions)
+              .filter((item) => {
+                const current = operation(state, item.key);
+                return (
+                  item.baseDir === session.baseDir && item.taskId === session.taskId && !!item.anchor && !item.chatId && !current.request && !current.pending
+                );
+              })
+              .map((item) => item.key);
+            if (!discarded.length) {
+              return { openSession: null };
             }
-            return { openSession: null };
+            const sessions = { ...state.sessions };
+            const operations = { ...state.operations };
+            discarded.forEach((key) => {
+              delete sessions[key];
+              delete operations[key];
+            });
+            return { openSession: null, sessions, operations };
           }),
         setDraft: (key, text) => set((state) => ({ operations: { ...state.operations, [key]: { ...operation(state, key), draft: text } } })),
         send: async (api, session, text) => {

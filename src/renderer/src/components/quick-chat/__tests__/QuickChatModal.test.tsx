@@ -529,6 +529,43 @@ describe('QuickChatModal', () => {
     expect(screen.getByLabelText('quickChat.fold')).toBeDisabled();
   });
 
+  it("shows tabs only for the open reply's chats", () => {
+    const other = { ...chat, id: 'other', messageId: 'm2', createdAt: '2025-01-01' };
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat, other] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, chat);
+    renderModal();
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(screen.getByRole('tab')).toHaveTextContent('1');
+  });
+
+  it('keeps an unsent passage tab after switching tabs and reopens it', () => {
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });
+    useQuickChatStore.getState().actions.startExplanation(api, context.baseDir, context.taskId, 'm1', chat.anchor!);
+    const key = useQuickChatStore.getState().openSession!.key;
+    renderModal();
+    act(() => {
+      fireEvent.click(screen.getByRole('tab', { name: '1' }));
+    });
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['1', '2']);
+    expect(screen.getByRole('tab', { name: '2' })).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(screen.getByRole('tab', { name: '2' }));
+    expect(useQuickChatStore.getState().openSession?.key).toBe(key);
+    expect(screen.getByRole('tab', { name: '2' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('closing discards every unsent passage, typed or not', () => {
+    const firstAnchor = { ...chat.anchor!, text: 'first passage' };
+    const secondAnchor = { ...chat.anchor!, text: 'second passage' };
+    useQuickChatStore.getState().actions.startExplanation(api, context.baseDir, context.taskId, 'm1', firstAnchor);
+    const firstKey = useQuickChatStore.getState().openSession!.key;
+    useQuickChatStore.getState().actions.startExplanation(api, context.baseDir, context.taskId, 'm1', secondAnchor);
+    const secondKey = useQuickChatStore.getState().openSession!.key;
+    useQuickChatStore.getState().actions.setDraft(secondKey, 'typed');
+    act(() => useQuickChatStore.getState().actions.close());
+    expect(useQuickChatStore.getState().sessions[firstKey]).toBeUndefined();
+    expect(useQuickChatStore.getState().sessions[secondKey]).toBeUndefined();
+  });
+
   it('renders saved chat tabs in created order and switches chats', () => {
     const older = { ...chat, id: 'c1', createdAt: '2026-01-01' };
     const newer = { ...chat, id: 'c2', createdAt: '2026-02-01' };

@@ -56,7 +56,8 @@ export const ResponseMessageBlock = ({
 
   const workflowMeta = message.promptContext?.workflow;
   const marked = useMemo<{ chats: NumberedQuickChat[]; pending: ReadonlySet<string> }>(() => {
-    const numbers = numberQuickChats(chats ?? []);
+    // Chats are numbered per reply: 1, 2, 3 among the chats about this message.
+    const numbers = numberQuickChats((chats ?? []).filter((chat) => chat.messageId === message.id));
     const answered =
       quickChat && message.finished === true && renderMarkdown
         ? (chats ?? [])

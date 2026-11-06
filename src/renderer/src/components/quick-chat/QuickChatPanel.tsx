@@ -48,8 +48,19 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
   const assistant = [...turns].reverse().find((turn) => turn.role === 'assistant');
   const pendingInitial = !session.chatId && !!session.anchor && !pending && !operation?.request;
   const taskChats = useQuickChatStore((state) => state.chatsByTask[getQuickChatTaskKey(session.baseDir, session.taskId)] ?? []);
-  const chatNumbers = numberQuickChats(taskChats);
-  const orderedChats = [...taskChats].sort((left, right) => (chatNumbers.get(left.id) ?? 0) - (chatNumbers.get(right.id) ?? 0));
+  const sessions = useQuickChatStore((state) => state.sessions);
+  // Tabs cover this reply only: its saved chats in creation order, then its passages not sent yet.
+  const messageChats = taskChats.filter((item) => item.messageId === session.messageId);
+  const chatNumbers = numberQuickChats(messageChats);
+  const orderedChats = [...messageChats].sort((left, right) => (chatNumbers.get(left.id) ?? 0) - (chatNumbers.get(right.id) ?? 0));
+  const unsentSessions = Object.values(sessions).filter(
+    (item) =>
+      item.baseDir === session.baseDir &&
+      item.taskId === session.taskId &&
+      item.messageId === session.messageId &&
+      !item.chatId &&
+      (!!item.anchor || item.key === session.key),
+  );
   const truncateTitle = (title: string) => `${title.slice(0, 120)}${title.length > 120 ? '…' : ''}`;
 
   useEffect(() => {
@@ -179,20 +190,31 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
               </Tooltip>
             );
           })}
-          {!session.chatId && (
-            <Tooltip content={truncateTitle(session.anchor?.text || t('quickChat.unsent'))}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected="true"
-                className={clsx(
-                  'min-w-6 h-6 rounded border border-dashed border-border-default bg-bg-tertiary px-1.5 text-2xs font-semibold text-[color:var(--quick-chat-highlight)]',
-                )}
-              >
-                {taskChats.length + 1}
-              </button>
-            </Tooltip>
-          )}
+          {unsentSessions.map((item, index) => {
+            const selected = item.key === session.key;
+            return (
+              <Tooltip key={item.key} content={truncateTitle(item.anchor?.text.replace(/\s+/g, ' ').trim() || t('quickChat.unsent'))}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={clsx(
+                    'min-w-6 h-6 rounded border border-dashed border-border-default px-1.5 text-2xs',
+                    selected
+                      ? 'bg-bg-tertiary font-semibold text-[color:var(--quick-chat-highlight)]'
+                      : 'text-text-muted hover:bg-bg-tertiary hover:text-text-primary',
+                  )}
+                  onClick={() => {
+                    if (!selected) {
+                      actions.resumeSession(item.key);
+                    }
+                  }}
+                >
+                  {messageChats.length + index + 1}
+                </button>
+              </Tooltip>
+            );
+          })}
         </div>
         <div
           ref={turnsRef}

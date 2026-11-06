@@ -5,7 +5,7 @@ import { getQuickChatSettings, getTaskNavigationSettings } from '@common/types';
 import { QuickChatError } from './errors';
 
 import type { ModelMessage } from 'ai';
-import type { AgentProfile, ContextMessage, QuickChat, SettingsData } from '@common/types';
+import type { AgentProfile, ContextMessage, QuickChat, QuickChatTurn, SettingsData } from '@common/types';
 
 import { estimateMessageTokens } from '@/agent/utils';
 
@@ -16,11 +16,23 @@ Answer in the most basic, plain, everyday language you can — the kind you woul
 export const QUICK_CHAT_EXPLAIN_PROMPT =
   "Please rephrase this part of your last reply in the most basic, plain-language, layman's terms you possibly can. Avoid jargon and technobabble. Answer as clearly and concisely as possible.";
 
-export const buildExplainTurn = (text: string): string =>
-  `${QUICK_CHAT_EXPLAIN_PROMPT}\n\n${text
+const quoteBlock = (text: string): string =>
+  text
     .split(/\r?\n/)
     .map((line) => (line ? `> ${line}` : '>'))
-    .join('\n')}`;
+    .join('\n');
+
+export const buildExplainTurn = (text: string): string => `${QUICK_CHAT_EXPLAIN_PROMPT}\n\n${quoteBlock(text)}`;
+
+/** The chat's turns as the model and the folded conversation see them: a chat started from a passage carries the passage, quoted, in its first message. */
+export const turnsWithPassage = (chat: QuickChat): QuickChatTurn[] => {
+  const first = chat.turns.findIndex((turn) => turn.role === 'user');
+  if (!chat.anchor || first === -1 || chat.turns[first].kind === 'explain') {
+    return chat.turns;
+  }
+  const passage = quoteBlock(chat.anchor.text);
+  return chat.turns.map((turn, index) => (index === first ? { ...turn, content: `${passage}\n\n${turn.content}` } : turn));
+};
 
 export const resolveQuickChatModel = (settings: SettingsData, profile: AgentProfile | null): string => {
   const quickChat = getQuickChatSettings(settings);
@@ -64,7 +76,7 @@ export const findFoldInsertionIndex = (messages: ContextMessage[], storedId: str
 };
 
 export const buildFoldedMessages = (chat: QuickChat, sourceMessageId: string): ContextMessage[] =>
-  chat.turns.map((turn) => {
+  turnsWithPassage(chat).map((turn) => {
     const id = randomUUID();
     const common = {
       id,
