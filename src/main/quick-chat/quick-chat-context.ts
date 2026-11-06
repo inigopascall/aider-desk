@@ -49,16 +49,27 @@ export const findFoldInsertionIndex = (messages: ContextMessage[], storedId: str
   }
   // Insert after the complete agent turn to preserve tool-call/result pairs.
   const userIndex = messages.findIndex((message, index) => index > sourceIndex && message.role === 'user');
-  return userIndex === -1 ? messages.length : userIndex;
+  let index = userIndex === -1 ? messages.length : userIndex;
+  // Step past chats already folded in from this reply or an earlier one, so folds stay in the order they were made.
+  const positions = new Map(messages.map((message, position) => [message.id, position]));
+  while (index < messages.length) {
+    const fold = messages[index].promptContext?.quickChatFold;
+    const foldSourceIndex = fold ? positions.get(fold.sourceMessageId) : undefined;
+    if (foldSourceIndex === undefined || foldSourceIndex > sourceIndex) {
+      break;
+    }
+    index++;
+  }
+  return index;
 };
 
-export const buildFoldedMessages = (chat: QuickChat): ContextMessage[] =>
+export const buildFoldedMessages = (chat: QuickChat, sourceMessageId: string): ContextMessage[] =>
   chat.turns.map((turn) => {
     const id = randomUUID();
     const common = {
       id,
       content: turn.content,
-      promptContext: { id },
+      promptContext: { id, quickChatFold: { sourceMessageId } },
       timestamp: Date.parse(turn.createdAt),
     };
     return turn.role === 'user' ? { ...common, role: 'user' } : { ...common, role: 'assistant', model: turn.model };

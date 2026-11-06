@@ -46,6 +46,7 @@ export const QuickChatMark = ({ children, 'data-chat-id': chatId, 'data-code-mar
     <Tag
       className={codeMark === 'true' ? 'quick-chat-code-mark' : 'quick-chat-mark'}
       data-chat-id={chatId}
+      data-pending={chatId && context?.pending.has(chatId) ? 'true' : undefined}
       data-hovered={chatId && context?.hovered === chatId ? 'true' : undefined}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}

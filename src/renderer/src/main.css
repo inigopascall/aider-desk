@@ -465,7 +465,15 @@ body.disable-css-streaming-animations
 
 .quick-chat-underline {
   border-bottom: 2px dotted var(--quick-chat-highlight);
-  transition: border-color 120ms ease;
+  transition: border-color 120ms ease, opacity 120ms ease;
+}
+
+.quick-chat-underline[data-pending='true'] {
+  opacity: 0.25;
+}
+
+.quick-chat-code-mark[data-pending='true'] {
+  color: color-mix(in srgb, var(--quick-chat-highlight) 35%, currentColor);
 }
 
 .quick-chat-underline[data-hovered='true'] {

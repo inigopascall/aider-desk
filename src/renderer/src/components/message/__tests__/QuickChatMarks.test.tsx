@@ -271,6 +271,73 @@ describe('render-time quick-chat marks', () => {
     expect(openChat).not.toHaveBeenCalled();
   });
 
+  it('renders a pending mark and underline for an open explanation', async () => {
+    const message = baseMessage('plain');
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (handle: number) => window.clearTimeout(handle));
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+      return (this.classList.contains('quick-chat-mark') ? [new DOMRect(20, 20, 50, 10)] : []) as unknown as DOMRectList;
+    });
+    renderMessage(message);
+
+    act(() => {
+      useQuickChatStore.getState().actions.startExplanation(createMockApi(), '/project', 't1', message.id, anchor('plain'));
+    });
+    const key = useQuickChatStore.getState().openSession!.key;
+    expect(document.querySelector(`.quick-chat-mark[data-chat-id="${key}"]`)).toHaveAttribute('data-pending', 'true');
+    expect(document.querySelector(`.quick-chat-mark[data-chat-id="${key}"] .quick-chat-number`)).toBeNull();
+    await waitFor(() => expect(document.querySelector(`.quick-chat-underline[data-chat-id="${key}"]`)).toHaveAttribute('data-pending', 'true'));
+  });
+
+  it('replaces a pending mark and underline with an answered chat', async () => {
+    const message = baseMessage('plain');
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (handle: number) => window.clearTimeout(handle));
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+      return (this.classList.contains('quick-chat-mark') ? [new DOMRect(20, 20, 50, 10)] : []) as unknown as DOMRectList;
+    });
+    renderMessage(message);
+    act(() => {
+      useQuickChatStore.getState().actions.startExplanation(createMockApi(), '/project', 't1', message.id, anchor('plain'));
+    });
+    const session = useQuickChatStore.getState().openSession!;
+    const chat = answeredChat('plain');
+    act(() => {
+      setChats([chat]);
+      useQuickChatStore.setState({
+        sessions: { [session.key]: { ...session, chatId: chat.id } },
+        openSession: { ...session, chatId: chat.id },
+      });
+    });
+
+    expect(document.querySelector(`.quick-chat-mark[data-chat-id="${session.key}"]`)).toBeNull();
+    await waitFor(() => expect(document.querySelector('.quick-chat-underline[data-chat-id="c1"]')).not.toHaveAttribute('data-pending'));
+    expect(document.querySelector('.quick-chat-mark[data-chat-id="c1"]')).not.toHaveAttribute('data-pending');
+  });
+
+  it('removes a pending mark when the explanation is discarded', () => {
+    const message = baseMessage('plain');
+    renderMessage(message);
+    act(() => {
+      useQuickChatStore.getState().actions.startExplanation(createMockApi(), '/project', 't1', message.id, anchor('plain'));
+    });
+    expect(document.querySelector('.quick-chat-mark[data-pending="true"]')).not.toBeNull();
+    act(() => useQuickChatStore.getState().actions.close());
+    expect(document.querySelector('.quick-chat-mark[data-pending="true"]')).toBeNull();
+  });
+
+  it('resumes a pending explanation when its mark is clicked', () => {
+    const message = baseMessage('plain');
+    renderMessage(message);
+    act(() => {
+      useQuickChatStore.getState().actions.startExplanation(createMockApi(), '/project', 't1', message.id, anchor('plain'));
+    });
+    const key = useQuickChatStore.getState().openSession!.key;
+    act(() => useQuickChatStore.setState({ openSession: null }));
+    fireEvent.click(document.querySelector(`.quick-chat-mark[data-chat-id="${key}"]`)!);
+    expect(useQuickChatStore.getState().openSession?.key).toBe(key);
+  });
+
   it('keeps the markers transparent without band decoration', () => {
     const css = readFileSync('src/renderer/src/main.css', 'utf8');
     const rule = css.match(/\.quick-chat-mark\s*\{([^}]+)\}/)?.[1] ?? '';

@@ -100,9 +100,13 @@ describe('QuickChatManager fold', () => {
     const messages = task.replaceContextMessages.mock.calls[0][0];
     expect(messages).toHaveLength(original.length + 2);
     expect(messages.slice(0, 4)).toEqual(original.slice(0, 4));
-    expect(messages[4]).toMatchObject({ role: 'user', content: chat.turns[0].content, promptContext: { id: messages[4].id } });
+    expect(messages[4]).toMatchObject({
+      role: 'user',
+      content: chat.turns[0].content,
+      promptContext: { id: messages[4].id, quickChatFold: { sourceMessageId: 'c' } },
+    });
     expect(messages[5]).toMatchObject({ role: 'assistant', content: 'side answer', model: 'test/model' });
-    expect(messages[5].promptContext).toEqual({ id: messages[5].id });
+    expect(messages[5].promptContext).toEqual({ id: messages[5].id, quickChatFold: { sourceMessageId: 'c' } });
     expect(messages[6]).toEqual(original[4]);
     expect(JSON.parse(await readFile(getQuickChatsPath(root, 'task-1'), 'utf8'))).toEqual({ version: 1, chats: [] });
     expect(task.task).toEqual(before);
@@ -286,7 +290,7 @@ describe('QuickChatManager fork', () => {
     expect(messages!.map(({ role, content }) => ({ role, content }))).toEqual(expectedMessages);
     expect(messages![1]).toMatchObject({ model: 'test/model' });
     for (const message of messages!) {
-      expect(message.promptContext).toEqual({ id: message.id });
+      expect(message.promptContext).toEqual({ id: message.id, quickChatFold: { sourceMessageId: 'c' } });
       expect(chat.turns.map((turn) => turn.id)).not.toContain(message.id);
     }
     expect(task.replaceContextMessages).not.toHaveBeenCalled();

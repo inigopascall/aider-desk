@@ -193,6 +193,8 @@ export interface PromptContext {
   id: string;
   group?: Group;
   workflow?: WorkflowMessageMeta;
+  /** Set on messages folded in from a quick chat: the id of the stored reply the chat was about. */
+  quickChatFold?: { sourceMessageId: string };
 }
 
 export enum MessageRole {

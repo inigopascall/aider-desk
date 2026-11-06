@@ -244,6 +244,58 @@ describe('fold helpers', () => {
     expect(() => findFoldInsertionIndex(messages, 'missing')).toThrow('The reply this chat is about is no longer in the conversation.');
   });
 
+  const chat = (id: string, sourceMessageId: string): QuickChat => ({
+    id,
+    messageId: sourceMessageId,
+    createdAt: '2024-01-01T00:00:00.000Z',
+    updatedAt: '2024-01-01T00:00:01.000Z',
+    turns: [
+      { id: `${id}-u`, role: 'user', content: `${id} user`, createdAt: '2024-01-01T00:00:00.000Z' },
+      { id: `${id}-a`, role: 'assistant', content: `${id} assistant`, createdAt: '2024-01-01T00:00:01.000Z', model: 'test/model' },
+    ],
+  });
+
+  it('tags every folded message with its source reply', () => {
+    const folded = buildFoldedMessages(chat('x', 'reply'), 'reply');
+    expect(folded.every((item) => item.promptContext?.quickChatFold?.sourceMessageId === 'reply')).toBe(true);
+  });
+
+  it('keeps folds in the order they were made when the reply is last', () => {
+    let current: ContextMessage[] = [message('reply', 'assistant', 'reply')];
+    for (const item of ['x', 'y']) {
+      const index = findFoldInsertionIndex(current, 'reply');
+      current = [...current.slice(0, index), ...buildFoldedMessages(chat(item, 'reply'), 'reply'), ...current.slice(index)];
+    }
+    expect(current.slice(1).map((item) => item.content)).toEqual(['x user', 'x assistant', 'y user', 'y assistant']);
+  });
+
+  it('keeps folds after an earlier reply turn and before a real user message', () => {
+    let current: ContextMessage[] = [message('reply', 'assistant', 'reply'), message('u', 'user', 'U'), message('end', 'assistant', 'end')];
+    for (const item of ['x', 'y']) {
+      const index = findFoldInsertionIndex(current, 'reply');
+      current = [...current.slice(0, index), ...buildFoldedMessages(chat(item, 'reply'), 'reply'), ...current.slice(index)];
+    }
+    expect(current.map((item) => item.content)).toEqual(['reply', 'x user', 'x assistant', 'y user', 'y assistant', 'U', 'end']);
+  });
+
+  it('orders folds from multiple replies and appends later folds to their source', () => {
+    let current: ContextMessage[] = [message('a', 'assistant', 'A'), message('tool', 'tool', []), message('b', 'assistant', 'B')];
+    for (const [id, source] of [
+      ['B1', 'b'],
+      ['A1', 'a'],
+      ['A2', 'a'],
+    ] as const) {
+      const index = findFoldInsertionIndex(current, source);
+      current = [...current.slice(0, index), ...buildFoldedMessages(chat(id, source), source), ...current.slice(index)];
+    }
+    expect(current.map((item) => item.content)).toEqual(['A', [], 'B', 'A1 user', 'A1 assistant', 'A2 user', 'A2 assistant', 'B1 user', 'B1 assistant']);
+  });
+
+  it('inserts before an older untagged fold', () => {
+    const current = [message('reply', 'assistant', 'reply'), message('old', 'user', 'old'), message('old-a', 'assistant', 'old answer')];
+    expect(findFoldInsertionIndex(current, 'reply')).toBe(1);
+  });
+
   it('preserves turns verbatim with fresh identities and no duplicated usage', () => {
     const chat: QuickChat = {
       id: 'chat',
@@ -266,13 +318,13 @@ describe('fold helpers', () => {
       ],
     };
     const before = structuredClone(chat);
-    const folded = buildFoldedMessages(chat);
+    const folded = buildFoldedMessages(chat, 'a');
     expect(folded.map(({ role, content }) => ({ role, content }))).toEqual(chat.turns.map(({ role, content }) => ({ role, content })));
     expect(folded.map((item) => item.timestamp)).toEqual(chat.turns.map((turn) => Date.parse(turn.createdAt)));
     expect(folded.filter((item) => item.role === 'assistant').map((item) => item.model)).toEqual(['test/one', 'test/two']);
     expect(new Set(folded.map((item) => item.id)).size).toBe(4);
     for (const item of folded) {
-      expect(item.promptContext).toEqual({ id: item.id });
+      expect(item.promptContext).toEqual({ id: item.id, quickChatFold: { sourceMessageId: 'a' } });
       expect(item.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
       expect(chat.turns.map((turn) => turn.id)).not.toContain(item.id);
       for (const field of ['usageReport', 'usage', 'kind', 'truncated']) {
@@ -280,6 +332,6 @@ describe('fold helpers', () => {
       }
     }
     expect(chat).toEqual(before);
-    expect(buildFoldedMessages(chat).map((item) => item.id)).not.toEqual(folded.map((item) => item.id));
+    expect(buildFoldedMessages(chat, 'a').map((item) => item.id)).not.toEqual(folded.map((item) => item.id));
   });
 });

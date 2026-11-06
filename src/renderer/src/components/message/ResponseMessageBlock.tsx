@@ -50,22 +50,52 @@ export const ResponseMessageBlock = ({
   const contentRef = useRef<HTMLDivElement>(null);
   const quickChat = useQuickChat();
   const chats = useQuickChatStore((state) => state.chatsByTask[getQuickChatTaskKey(quickChat?.baseDir ?? '', quickChat?.taskId ?? '')]);
+  const sessions = useQuickChatStore((state) => state.sessions);
   const [hovered, setHovered] = useState<string | null>(null);
   const baseClasses = 'rounded-md max-w-full text-xs bg-bg-secondary text-text-primary';
 
   const workflowMeta = message.promptContext?.workflow;
-  const answered = useMemo<NumberedQuickChat[]>(() => {
+  const marked = useMemo<{ chats: NumberedQuickChat[]; pending: ReadonlySet<string> }>(() => {
     const numbers = numberQuickChats(chats ?? []);
-    return quickChat && message.finished === true && renderMarkdown
-      ? (chats ?? [])
-          .filter((chat) => chat.messageId === message.id && chat.anchor && chat.turns.some((turn) => turn.role === 'assistant'))
-          .map((chat) => ({ ...chat, number: numbers.get(chat.id) }))
-      : [];
-  }, [quickChat, message.finished, renderMarkdown, chats, message.id]);
+    const answered =
+      quickChat && message.finished === true && renderMarkdown
+        ? (chats ?? [])
+            .filter((chat) => chat.messageId === message.id && chat.anchor && chat.turns.some((turn) => turn.role === 'assistant'))
+            .map((chat) => ({ ...chat, number: numbers.get(chat.id) }))
+        : [];
+    const pendingSessions =
+      quickChat && message.finished === true && renderMarkdown
+        ? Object.values(sessions).filter(
+            (session) =>
+              session.baseDir === quickChat.baseDir &&
+              session.taskId === quickChat.taskId &&
+              session.messageId === message.id &&
+              session.anchor &&
+              !session.chatId,
+          )
+        : [];
+    return {
+      chats: [
+        ...answered,
+        ...pendingSessions.map((session) => ({
+          id: session.key,
+          messageId: session.messageId,
+          anchor: session.anchor,
+          createdAt: '',
+          updatedAt: '',
+          turns: [],
+        })),
+      ],
+      pending: new Set(pendingSessions.map((session) => session.key)),
+    };
+  }, [quickChat, message.finished, renderMarkdown, chats, message.id, sessions]);
+  const answered = marked.chats;
+  const pendingIds = marked.pending;
   const markContext = useMemo<MarkContextValue>(
     () => ({
       hovered,
       setHovered,
+      pending: pendingIds,
       open: (id, event) => {
         if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || !window.getSelection()?.isCollapsed) {
           return;
@@ -74,11 +104,15 @@ export const ResponseMessageBlock = ({
         if (quickChat && chat) {
           event.preventDefault();
           event.stopPropagation();
-          useQuickChatStore.getState().actions.openChat(quickChat.baseDir, quickChat.taskId, chat);
+          if (pendingIds.has(id)) {
+            useQuickChatStore.getState().actions.resumeSession(id);
+          } else {
+            useQuickChatStore.getState().actions.openChat(quickChat.baseDir, quickChat.taskId, chat);
+          }
         }
       },
     }),
-    [hovered, answered, quickChat],
+    [hovered, answered, quickChat, pendingIds],
   );
 
   const parsedContent = useParsedContent(baseDir, message.content, allFiles, renderMarkdown, showThinking, message.reasoning, answered);
@@ -141,7 +175,9 @@ export const ResponseMessageBlock = ({
             >
               {parsedContent}
             </div>
-            {answered.length > 0 && <QuickChatUnderlines contentRef={contentRef} enabled={answered.length > 0} revision={parsedContent} hovered={hovered} />}
+            {answered.length > 0 && (
+              <QuickChatUnderlines contentRef={contentRef} enabled={answered.length > 0} revision={parsedContent} hovered={hovered} pending={pendingIds} />
+            )}
           </div>
         </QuickChatMarkContext.Provider>
       </div>

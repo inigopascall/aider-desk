@@ -131,7 +131,7 @@ export class QuickChatManager {
         throw new QuickChatError('not-found', 'The reply this chat is about is no longer in the conversation.');
       }
       const index = findFoldInsertionIndex(messages, storedId);
-      const folded = buildFoldedMessages(chat);
+      const folded = buildFoldedMessages(chat, storedId);
       if (this.requireTask(canonicalProjectDir, taskId) !== task) {
         throw new QuickChatError('not-found', 'The task is not open.');
       }
@@ -177,7 +177,7 @@ export class QuickChatManager {
       if (!project || project.getTask(taskId) !== task) {
         throw new QuickChatError('not-found', 'The task is not open.');
       }
-      const forkedTask = await project.forkTask(taskId, storedId, buildFoldedMessages(chat));
+      const forkedTask = await project.forkTask(taskId, storedId, buildFoldedMessages(chat, storedId));
       try {
         await deleteQuickChat(canonicalProjectDir, taskId, chatId);
       } catch (error) {

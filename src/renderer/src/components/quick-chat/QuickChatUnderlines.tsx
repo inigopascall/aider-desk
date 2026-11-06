@@ -7,6 +7,7 @@ type Props = {
   enabled: boolean;
   revision: unknown;
   hovered: string | null;
+  pending?: ReadonlySet<string>;
 };
 
 const rect = (value: DOMRect): Rect => ({
@@ -24,7 +25,7 @@ const hasPaintedBackground = (style: CSSStyleDeclaration) => {
   );
 };
 
-export const QuickChatUnderlines = ({ contentRef, enabled, revision, hovered }: Props) => {
+export const QuickChatUnderlines = ({ contentRef, enabled, revision, hovered, pending }: Props) => {
   const [strokes, setStrokes] = useState<Stroke[]>([]);
 
   useEffect(() => {
@@ -152,6 +153,7 @@ export const QuickChatUnderlines = ({ contentRef, enabled, revision, hovered }: 
           className="quick-chat-underline"
           data-chat-id={stroke.chatId}
           {...(hovered === stroke.chatId ? { 'data-hovered': 'true' } : {})}
+          {...(pending?.has(stroke.chatId) ? { 'data-pending': 'true' } : {})}
           style={{ position: 'absolute', left: stroke.left, top: stroke.top, width: stroke.width, height: 2 }}
         />
       ))}
