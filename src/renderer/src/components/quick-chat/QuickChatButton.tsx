@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import { createPortal } from 'react-dom';
-import { MdOutlineChatBubbleOutline } from 'react-icons/md';
+import { MdAdd, MdOutlineChatBubbleOutline } from 'react-icons/md';
+import { RiDoubleQuotesL, RiQuestionLine } from 'react-icons/ri';
 import { useTranslation } from 'react-i18next';
 
 import { useQuickChat } from './context';
+import { getQuickChatTitle } from './chat-labels';
 
 import { useClickOutside } from '@/hooks/useClickOutside';
 import { getQuickChatTaskKey, useQuickChatStore } from '@/stores/quickChatStore';
@@ -69,7 +71,7 @@ export const QuickChatButton = ({ messageId }: { messageId: string }) => {
     }
     setPosition({
       bottom: Math.min(window.innerHeight - 8, Math.max(8, window.innerHeight - rect.top + 8)),
-      right: Math.max(8, Math.min(window.innerWidth - Math.min(320, window.innerWidth - 16) - 8, window.innerWidth - rect.right)),
+      right: Math.max(8, Math.min(window.innerWidth - Math.min(640, window.innerWidth - 16) - 8, window.innerWidth - rect.right)),
     });
     setOpen(true);
   };
@@ -95,21 +97,28 @@ export const QuickChatButton = ({ messageId }: { messageId: string }) => {
           <div
             ref={menuRef}
             role="menu"
-            className="fixed z-50 max-h-64 overflow-auto scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth bg-bg-secondary-light text-text-primary text-xs"
-            style={{ bottom: position.bottom, right: position.right, width: 'min(320px, calc(100vw - 16px))' }}
+            className="fixed z-50 max-h-64 overflow-auto rounded border border-border-default-dark bg-bg-secondary-light py-1 text-3xs text-text-primary shadow-lg scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth"
+            style={{ bottom: position.bottom, right: position.right, width: 'min(640px, calc(100vw - 16px))' }}
           >
             {recoverableSessions.map((session) => (
               <button
                 key={session.key}
                 type="button"
                 role="menuitem"
-                className="flex w-full items-center gap-1 p-2 text-left text-text-muted hover:text-text-primary hover:bg-bg-tertiary"
+                className="flex w-full items-center gap-2 px-2 py-1 text-left text-text-muted hover:text-text-primary hover:bg-bg-tertiary"
                 onClick={() => {
                   actions.resumeSession(session.key);
                   close();
                 }}
               >
-                {session.anchor?.text?.slice(0, 80)}
+                <span className="flex w-3 shrink-0 justify-center text-text-muted" title={t('quickChat.passageChat')} aria-hidden="true">
+                  <RiDoubleQuotesL className="h-3 w-3" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{session.anchor?.text?.replace(/\s+/g, ' ').trim()}</span>
+                <span className="invisible flex shrink-0 items-center gap-1 text-text-muted" aria-hidden="true">
+                  <MdOutlineChatBubbleOutline className="h-3 w-3" />
+                  <span className="w-[3ch] text-right tabular-nums">0</span>
+                </span>
               </button>
             ))}
             {taskChats.map((chat) => (
@@ -117,18 +126,31 @@ export const QuickChatButton = ({ messageId }: { messageId: string }) => {
                 key={chat.id}
                 type="button"
                 role="menuitem"
-                className="flex w-full gap-1 p-2 text-left hover:bg-bg-tertiary"
+                className="flex w-full items-center gap-2 px-2 py-1 text-left hover:bg-bg-tertiary"
                 onClick={() => {
                   actions.openChat(context.baseDir, context.taskId, chat);
                   close();
                 }}
               >
-                <span>{chat.anchor?.text?.slice(0, 80) || t('quickChat.general')}</span>
-                <span>{new Date(chat.createdAt).toLocaleString()}</span>
+                <span
+                  className="flex w-3 shrink-0 justify-center text-text-muted"
+                  title={chat.anchor ? t('quickChat.passageChat') : t('quickChat.questionChat')}
+                  aria-hidden="true"
+                >
+                  {chat.anchor ? <RiDoubleQuotesL className="h-3 w-3" /> : <RiQuestionLine className="h-3 w-3" />}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{getQuickChatTitle(chat)}</span>
+                <span className="flex shrink-0 items-center gap-1 text-text-muted" aria-hidden="true">
+                  <MdOutlineChatBubbleOutline className="h-3 w-3" />
+                  <span className="w-[3ch] text-right tabular-nums">{chat.turns.length}</span>
+                </span>
               </button>
             ))}
-            <button type="button" role="menuitem" className="flex w-full gap-1 p-2 text-left hover:bg-bg-tertiary" onClick={startGeneral}>
-              {t('quickChat.newChat')}
+            <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-2 py-1 text-left hover:bg-bg-tertiary" onClick={startGeneral}>
+              <span className="flex w-3 shrink-0 justify-center text-text-muted" aria-hidden="true">
+                <MdAdd className="h-3 w-3" />
+              </span>
+              <span className="min-w-0 flex-1 truncate">{t('quickChat.newChat')}</span>
             </button>
           </div>,
           document.body,

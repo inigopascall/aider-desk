@@ -220,6 +220,29 @@ describe('render-time quick-chat marks', () => {
     expect(openChat).toHaveBeenCalledTimes(1);
   });
 
+  it('renders superscript numbers for answered passages and opens the numbered chat', () => {
+    const message = baseMessage('first passage and second passage');
+    const baselineView = renderMessage(message);
+    const baselineContent = baselineView.container.querySelector('[data-response-content]')?.textContent;
+    baselineView.unmount();
+
+    const firstChat = { ...answeredChat('first passage'), id: 'c1', createdAt: '2024-01-01T00:00:00.000Z' };
+    const secondChat = { ...answeredChat('second passage'), id: 'c2', createdAt: '2024-01-02T00:00:00.000Z' };
+    setChats([firstChat, secondChat]);
+    const { container } = renderMessage(message);
+
+    const firstNumber = container.querySelector('.quick-chat-number[data-number="1"]');
+    const secondNumber = container.querySelector('.quick-chat-number[data-number="2"]');
+    expect(firstNumber).not.toBeNull();
+    expect(secondNumber).not.toBeNull();
+    expect(firstNumber?.textContent).toBe('');
+    expect(secondNumber?.textContent).toBe('');
+    expect(container.querySelector('[data-response-content]')?.textContent).toBe(baselineContent);
+
+    fireEvent.click(secondNumber!);
+    expect(useQuickChatStore.getState().openSession?.chatId).toBe('c2');
+  });
+
   it.each([
     ['altKey', { altKey: true }],
     ['ctrlKey', { ctrlKey: true }],

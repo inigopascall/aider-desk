@@ -2373,6 +2373,13 @@
     "defaultModel": "Standard",
     "modelFallback": "Standard verwendet zuerst das Themenkartenmodell, dann das Aufgabenbenennungsmodell und anschließend das Agentenmodell der Aufgabe.",
     "includeRepoMappings": "Repository-Zuordnungen einbeziehen",
-    "repoMappingsHint": "Repository-Zuordnungen ebenfalls senden, wenn der Agent der Aufgabe sie einbezieht."
+    "repoMappingsHint": "Repository-Zuordnungen ebenfalls senden, wenn der Agent der Aufgabe sie einbezieht.",
+    "settings": "Schnellchat-Einstellungen",
+    "tabs": "Schnellchats",
+    "unsent": "Noch nicht gesendet",
+    "passageChat": "Chat zu einer Textstelle",
+    "questionChat": "Frage zu dieser Antwort",
+    "reasoning": "Reasoning",
+    "reasoningHint": "Reasoning-Stufe für Schnellchat-Antworten. Der Anbieter-Standard sendet keine. „Keine“ oder „Niedrig“ hält die Antworten schnell."
   }
 }

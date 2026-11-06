@@ -1,22 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { clsx } from 'clsx';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
-import { MdClose, MdDeleteOutline, MdSend, MdMergeType, MdCallSplit } from 'react-icons/md';
+import { MdClose, MdDeleteOutline, MdSend, MdMergeType, MdCallSplit, MdSettings } from 'react-icons/md';
 import { FaRegUser } from 'react-icons/fa';
 
 import { QuickChatTurnMessage } from './QuickChatTurnMessage';
 import { QuickChatPassage } from './QuickChatPassage';
 import { QuickChatIconButton } from './QuickChatIconButton';
+import { getQuickChatTitle, numberQuickChats } from './chat-labels';
 
 import type { QuickChat, QuickChatTurn } from '@common/types';
 
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { useApi } from '@/contexts/ApiContext';
-import { useQuickChatStore, type QuickChatOperation, QuickChatSession } from '@/stores/quickChatStore';
+import { getQuickChatTaskKey, useQuickChatStore, type QuickChatOperation, QuickChatSession } from '@/stores/quickChatStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useResponsive } from '@/hooks/useResponsive';
 import { appendQuoteToDraft } from '@/utils/quote-text';
+import { openSettingsPage } from '@/stores/settingsNavigationStore';
 
 type Props = { session: QuickChatSession; chat?: QuickChat; operation?: QuickChatOperation };
 
@@ -25,6 +29,7 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
   const api = useApi();
   const ref = useRef<HTMLTextAreaElement>(null);
   const turnsRef = useRef<HTMLDivElement>(null);
+  const backdropMouseDownRef = useRef(false);
   const actions = useQuickChatStore((state) => state.actions);
   const quoteSelection = (text: string) => {
     const currentDraft = useQuickChatStore.getState().operations[session.key]?.draft ?? '';
@@ -42,6 +47,10 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
   const turns = [...(chat?.turns ?? []), ...(operation?.optimisticTurn ? [operation.optimisticTurn] : [])];
   const assistant = [...turns].reverse().find((turn) => turn.role === 'assistant');
   const pendingInitial = !session.chatId && !!session.anchor && !pending && !operation?.request;
+  const taskChats = useQuickChatStore((state) => state.chatsByTask[getQuickChatTaskKey(session.baseDir, session.taskId)] ?? []);
+  const chatNumbers = numberQuickChats(taskChats);
+  const orderedChats = [...taskChats].sort((left, right) => (chatNumbers.get(left.id) ?? 0) - (chatNumbers.get(right.id) ?? 0));
+  const truncateTitle = (title: string) => `${title.slice(0, 120)}${title.length > 120 ? '…' : ''}`;
 
   useEffect(() => {
     if (!confirm) {
@@ -88,7 +97,19 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
   };
 
   const body = (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 text-text-primary backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 text-text-primary backdrop-blur-sm"
+      onMouseDown={(event) => {
+        backdropMouseDownRef.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        const onBackdrop = event.target === event.currentTarget;
+        if (onBackdrop && backdropMouseDownRef.current) {
+          actions.close();
+        }
+        backdropMouseDownRef.current = false;
+      }}
+    >
       <div
         role="dialog"
         aria-modal="true"
@@ -96,10 +117,20 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
         className="flex h-[80vh] max-h-[80vh] w-[calc(1109px_+_2.42rem)] max-w-[94vw] flex-col rounded-xl border border-bg-tertiary-strong bg-bg-secondary-light-strongest shadow-2xl"
       >
         <header className="flex items-center justify-between border-b border-bg-tertiary-strong px-4 py-3">
-          <h2 className="font-medium">
-            {t('quickChat.title')}
-            {assistant?.model ? ` · ${assistant.model}` : ''}
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="font-medium">
+              {t('quickChat.title')}
+              {assistant?.model ? ` · ${assistant.model}` : ''}
+            </h2>
+            <QuickChatIconButton
+              label={t('quickChat.settings')}
+              onClick={() => {
+                actions.close();
+                openSettingsPage('tasks', { sectionId: 'quick-chat' });
+              }}
+              icon={<MdSettings className="h-4 w-4" />}
+            />
+          </div>
           <div className="flex gap-2">
             <QuickChatIconButton
               label={t('quickChat.delete')}
@@ -122,6 +153,47 @@ export const QuickChatPanel = ({ session, chat, operation }: Props) => {
             <QuickChatIconButton label={t('quickChat.close')} onClick={actions.close} icon={<MdClose className="h-4 w-4" />} />
           </div>
         </header>
+        <div role="tablist" aria-label={t('quickChat.tabs')} className="flex items-center gap-1 overflow-x-auto border-b border-bg-tertiary-strong px-4 py-1.5">
+          {orderedChats.map((chatItem) => {
+            const selected = chatItem.id === session.chatId;
+            return (
+              <Tooltip key={chatItem.id} content={truncateTitle(getQuickChatTitle(chatItem))}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={clsx(
+                    'min-w-6 h-6 rounded px-1.5 text-2xs',
+                    selected
+                      ? 'bg-bg-tertiary font-semibold text-[color:var(--quick-chat-highlight)]'
+                      : 'text-text-muted hover:bg-bg-tertiary hover:text-text-primary',
+                  )}
+                  onClick={() => {
+                    if (!selected) {
+                      actions.openChat(session.baseDir, session.taskId, chatItem);
+                    }
+                  }}
+                >
+                  {chatNumbers.get(chatItem.id)}
+                </button>
+              </Tooltip>
+            );
+          })}
+          {!session.chatId && (
+            <Tooltip content={truncateTitle(session.anchor?.text || t('quickChat.unsent'))}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="true"
+                className={clsx(
+                  'min-w-6 h-6 rounded border border-dashed border-border-default bg-bg-tertiary px-1.5 text-2xs font-semibold text-[color:var(--quick-chat-highlight)]',
+                )}
+              >
+                {taskChats.length + 1}
+              </button>
+            </Tooltip>
+          )}
+        </div>
         <div
           ref={turnsRef}
           className="flex-1 space-y-3 overflow-y-auto scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth p-4 text-xs"

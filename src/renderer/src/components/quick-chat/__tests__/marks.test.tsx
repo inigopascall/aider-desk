@@ -3,7 +3,7 @@ import { render } from '@testing-library/react';
 import ReactMarkdown from 'react-markdown';
 
 import { markCodeNodes } from '../mark-code';
-import { findPassage, hastText, locatePassages, rehypeQuickChatMarks, type MarkRange, wrapQuickChatRanges } from '../marks';
+import { findPassage, hastText, locatePassages, rehypeQuickChatMarks, splitMarkedText, type MarkRange, wrapQuickChatRanges } from '../marks';
 
 import type { QuickChat } from '@common/types/quick-chat';
 import type { Root } from 'hast';
@@ -104,6 +104,31 @@ describe('quick-chat marks', () => {
     expect(passages(['before chosen', ' code after'])).toEqual([[{ start: 6, end: 12, chatId: 'one' }], [{ start: 0, end: 4, chatId: 'one' }]]);
   });
 
+  it('places a chat number only on the ending passage segment', () => {
+    expect(locatePassages(['before chosen', ' code after'], [{ ...quickChat, number: 3, anchor: anchor('chosen code', 6, 'before', 'after') }])).toEqual([
+      [{ start: 6, end: 12, chatId: 'one' }],
+      [{ start: 0, end: 4, chatId: 'one', number: 3 }],
+    ]);
+  });
+
+  it('carries a number only on the final split marked part when the range ends in the text', () => {
+    const parts = splitMarkedText('alpha beta', [{ start: 0, end: 2, chatId: 'one', number: 1 }]);
+    expect(parts.filter((part) => part.number !== undefined)).toHaveLength(1);
+    expect(parts.filter((part) => part.chatId).at(-1)?.number).toBe(1);
+    expect(splitMarkedText('alpha beta', [{ start: 0, end: 20, chatId: 'one', number: 1 }], 0).some((part) => part.number !== undefined)).toBe(false);
+  });
+
+  it('inserts an empty number mark after the final marked fragment', () => {
+    const tree: Root = { type: 'root', children: [{ type: 'text', value: 'alpha beta' }] };
+    wrapQuickChatRanges(tree, [{ start: 0, end: 2, chatId: 'one', number: 1 }]);
+    expect(tree.children).toHaveLength(3);
+    expect(tree.children[1]).toMatchObject({ type: 'element', tagName: 'mark', properties: { 'data-chat-number': '1' }, children: [] });
+    const unnumbered: Root = { type: 'root', children: [{ type: 'text', value: 'alpha beta' }] };
+    wrapQuickChatRanges(unnumbered, [{ start: 0, end: 2, chatId: 'one' }]);
+    expect(hastText(unnumbered)).toBe('alpha beta');
+    expect(JSON.stringify(unnumbered)).not.toContain('data-chat-number');
+  });
+
   it('marks nested code nodes without flattening them', () => {
     const nodes = (
       <code>
@@ -121,6 +146,11 @@ describe('quick-chat marks', () => {
         .join('')
         .replace(/\s/g, ''),
     ).toBe('phabeta');
+  });
+
+  it('renders an empty numbered code mark', () => {
+    const { container } = render(<>{markCodeNodes(<code>alpha beta</code>, [{ start: 0, end: 2, chatId: 'code', number: 4 }])}</>);
+    expect(container.querySelector('.quick-chat-number[data-number="4"]')?.textContent).toBe('');
   });
 
   it('marks indented code while leaving the following text unmarked', () => {

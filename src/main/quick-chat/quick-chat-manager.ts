@@ -254,6 +254,7 @@ export class QuickChatManager {
       };
       const profile = await task.getTaskAgentProfile();
       const settings = this.dependencies.store.getSettings();
+      const reasoning = getQuickChatSettings(settings).reasoning ?? undefined;
       const modelId = resolveQuickChatModel(settings, profile);
       const [providerId, modelName] = extractProviderModel(modelId);
       const provider = this.dependencies.modelManager.getProviders().find((item) => item.id === providerId);
@@ -301,8 +302,9 @@ export class QuickChatManager {
         instructions: QUICK_CHAT_SYSTEM_PROMPT,
         messages,
         abortSignal: AbortSignal.timeout(120000),
-        providerOptions: this.dependencies.modelManager.getProviderOptions(provider, modelName),
-        ...this.dependencies.modelManager.getProviderParameters(provider, modelName),
+        providerOptions: this.dependencies.modelManager.getProviderOptions(provider, modelName, reasoning),
+        ...this.dependencies.modelManager.getProviderParameters(provider, modelName, reasoning),
+        ...(reasoning ? { reasoning } : {}),
       });
       if (!result.text.trim()) {
         throw new QuickChatError('empty-answer', 'The model returned an empty answer. Please try again.');

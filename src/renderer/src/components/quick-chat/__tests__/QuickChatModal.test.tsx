@@ -11,6 +11,7 @@ import { useApi } from '@/contexts/ApiContext';
 import { getQuickChatTaskKey, useQuickChatStore } from '@/stores/quickChatStore';
 import { useProjectStore } from '@/stores/projectStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useSettingsNavigationStore } from '@/stores/settingsNavigationStore';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/contexts/ApiContext', () => ({ useApi: vi.fn() }));
@@ -58,6 +59,7 @@ beforeEach(() => {
   reset();
   useProjectStore.setState({ projectTasksMap: new Map() });
   useSettingsStore.setState({ settings: null });
+  useSettingsNavigationStore.setState({ settingsPage: null });
   vi.clearAllMocks();
   api = createMockApi();
   context.api = api;
@@ -525,5 +527,60 @@ describe('QuickChatModal', () => {
     useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, { ...chat, turns: [] });
     renderModal();
     expect(screen.getByLabelText('quickChat.fold')).toBeDisabled();
+  });
+
+  it('renders saved chat tabs in created order and switches chats', () => {
+    const older = { ...chat, id: 'c1', createdAt: '2026-01-01' };
+    const newer = { ...chat, id: 'c2', createdAt: '2026-02-01' };
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [newer, older] } });
+    useQuickChatStore.getState().actions.openChat(context.baseDir, context.taskId, older);
+    renderModal();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(2);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['1', '2']);
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(tabs[1]);
+    expect(useQuickChatStore.getState().openSession?.chatId).toBe(newer.id);
+  });
+
+  it('adds a selected tab for an unsaved anchored session', () => {
+    useQuickChatStore.setState({ chatsByTask: { [getQuickChatTaskKey(context.baseDir, context.taskId)]: [chat] } });
+    useQuickChatStore.getState().actions.startExplanation(api, context.baseDir, context.taskId, 'm1', chat.anchor!);
+    renderModal();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['1', '2']);
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('closes only when the backdrop receives both mouse events', () => {
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    const view = renderModal();
+    const dialog = screen.getByRole('dialog');
+    const backdrop = dialog.parentElement!;
+    fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(useQuickChatStore.getState().openSession).toBeNull();
+
+    view.unmount();
+    reset();
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    renderModal();
+    const secondDialog = screen.getByRole('dialog');
+    const secondBackdrop = secondDialog.parentElement!;
+    fireEvent.mouseDown(secondDialog);
+    fireEvent.click(secondBackdrop);
+    expect(useQuickChatStore.getState().openSession).not.toBeNull();
+  });
+
+  it('closes and opens quick-chat settings from the settings button', () => {
+    useQuickChatStore.getState().actions.startGeneral(context.baseDir, context.taskId, 'm1');
+    renderModal();
+    fireEvent.click(screen.getByRole('button', { name: 'quickChat.settings' }));
+    expect(useQuickChatStore.getState().openSession).toBeNull();
+    expect(useSettingsNavigationStore.getState().settingsPage).toEqual({
+      pageId: 'tasks',
+      options: { sectionId: 'quick-chat' },
+    });
   });
 });

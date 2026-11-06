@@ -2679,6 +2679,13 @@
     "defaultModel": "Default",
     "modelFallback": "Default uses the topic map model, then the task name model, then the task’s agent model.",
     "includeRepoMappings": "Include repository mappings",
-    "repoMappingsHint": "Also send repository mappings when the task’s agent includes them."
+    "repoMappingsHint": "Also send repository mappings when the task’s agent includes them.",
+    "settings": "Quick chat settings",
+    "tabs": "Quick chats",
+    "unsent": "Not sent yet",
+    "passageChat": "Chat about a passage",
+    "questionChat": "Question about this reply",
+    "reasoning": "Reasoning",
+    "reasoningHint": "Reasoning level for quick chat answers. Provider default sends none. None or Low keeps answers fast."
   }
 }

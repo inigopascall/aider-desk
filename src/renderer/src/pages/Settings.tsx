@@ -1,5 +1,5 @@
 import { AgentProfile, Font, McpServersData, ProjectData, ProviderProfile, SettingsData, Theme } from '@common/types';
-import { Dispatch, ReactNode, SetStateAction, useRef, useState } from 'react';
+import { Dispatch, ReactNode, SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { clsx } from 'clsx';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -226,14 +226,20 @@ export const Settings = ({
     },
   ];
 
-  const scrollToSection = (sectionId: string) => {
+  const scrollToSection = useCallback((sectionId: string) => {
     setTimeout(() => {
       const element = document.getElementById(sectionId);
       if (element && contentRef.current) {
         element.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     }, 100);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (typeof initialOptions?.sectionId === 'string' && initialOptions.sectionId.length > 0) {
+      scrollToSection(initialOptions.sectionId);
+    }
+  }, [initialPageId, initialOptions, scrollToSection]);
 
   const handleItemClick = (item: SidebarItem) => {
     setSelectedProfileContext('global');

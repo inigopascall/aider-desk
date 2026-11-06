@@ -1,3 +1,5 @@
+import type { Reasoning } from './common';
+
 /**
  * Quick chat: short side conversations about one assistant message of a task.
  *
@@ -72,14 +74,21 @@ export interface QuickChatSettings {
   model: string | null;
   /** Also send the repository mappings, when the task's agent profile includes them. */
   includeRepoMappings: boolean;
+  /** Reasoning level for quick-chat answers. Null sends none, leaving it to the provider. */
+  reasoning: Reasoning | null;
 }
 
 export const DEFAULT_QUICK_CHAT_SETTINGS: QuickChatSettings = {
   model: null,
   includeRepoMappings: false,
+  reasoning: null,
 };
 
 export const getQuickChatSettings = (settings?: { quickChat?: Partial<QuickChatSettings> } | null): QuickChatSettings => ({
   model: settings?.quickChat?.model || DEFAULT_QUICK_CHAT_SETTINGS.model,
   includeRepoMappings: settings?.quickChat?.includeRepoMappings ?? DEFAULT_QUICK_CHAT_SETTINGS.includeRepoMappings,
+  reasoning:
+    settings?.quickChat?.reasoning && settings.quickChat.reasoning !== 'provider-default'
+      ? settings.quickChat.reasoning
+      : DEFAULT_QUICK_CHAT_SETTINGS.reasoning,
 });

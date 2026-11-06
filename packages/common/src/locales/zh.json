@@ -2490,6 +2490,13 @@
     "defaultModel": "默认",
     "modelFallback": "默认设置依次使用主题地图模型、任务名称模型，然后使用任务的智能体模型。",
     "includeRepoMappings": "包含仓库映射",
-    "repoMappingsHint": "如果任务的智能体包含仓库映射，也一并发送。"
+    "repoMappingsHint": "如果任务的智能体包含仓库映射，也一并发送。",
+    "settings": "快速聊天设置",
+    "tabs": "快速聊天",
+    "unsent": "尚未发送",
+    "passageChat": "关于一段文字的聊天",
+    "questionChat": "关于此回复的问题",
+    "reasoning": "推理",
+    "reasoningHint": "快速聊天回答的推理级别。提供商默认值不发送任何设置。选择“无”或“低”可让回答更快。"
   }
 }

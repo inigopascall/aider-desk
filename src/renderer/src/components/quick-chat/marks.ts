@@ -5,6 +5,7 @@ export interface MarkRange {
   start: number;
   end: number;
   chatId: string;
+  number?: number;
 }
 
 export const normalized = (text: string): string => text.replace(/\s/g, '');
@@ -54,7 +55,9 @@ export const findPassage = (text: string, anchor: QuickChatAnchor): number => {
   return best;
 };
 
-export const locatePassages = (segmentTexts: string[], chats: QuickChat[]): MarkRange[][] => {
+export type NumberedQuickChat = QuickChat & { number?: number };
+
+export const locatePassages = (segmentTexts: string[], chats: NumberedQuickChat[]): MarkRange[][] => {
   const starts: number[] = [];
   let total = 0;
   for (const segment of segmentTexts) {
@@ -79,6 +82,7 @@ export const locatePassages = (segmentTexts: string[], chats: QuickChat[]): Mark
           start: Math.max(0, passage - start),
           end: Math.min(end, passageEnd) - start,
           chatId: chat.id,
+          ...(chat.number !== undefined && passageEnd <= end ? { number: chat.number } : {}),
         },
       ];
     });
@@ -88,6 +92,7 @@ export const locatePassages = (segmentTexts: string[], chats: QuickChat[]): Mark
 export interface MarkedTextPart {
   text: string;
   chatId?: string;
+  number?: number;
 }
 
 export const splitMarkedText = (text: string, ranges: MarkRange[], offset = 0): MarkedTextPart[] => {
@@ -111,6 +116,7 @@ export const splitMarkedText = (text: string, ranges: MarkRange[], offset = 0): 
         start: chars[localStart],
         end: chars[localEnd - 1] + 1,
         chatId: range.chatId,
+        ...(range.number !== undefined && range.end - offset <= chars.length ? { number: range.number } : {}),
       },
     ];
   });
@@ -127,8 +133,14 @@ export const splitMarkedText = (text: string, ranges: MarkRange[], offset = 0): 
     const previous = parts[parts.length - 1];
     if (previous && previous.chatId === range?.chatId) {
       previous.text += value;
+      if (range?.number !== undefined && end === range.end) {
+        previous.number = range.number;
+      }
     } else {
-      parts.push({ text: value, ...(range ? { chatId: range.chatId } : {}) });
+      parts.push({
+        text: value,
+        ...(range ? { chatId: range.chatId, ...(range.number !== undefined && end === range.end ? { number: range.number } : {}) } : {}),
+      });
     }
   }
   return parts;
@@ -159,6 +171,18 @@ export const wrapQuickChatRanges = (tree: Root, ranges: MarkRange[], code = fals
                 }
               : { type: 'text', value: part.text },
           );
+          if (part.chatId && part.number !== undefined) {
+            next.push({
+              type: 'element',
+              tagName: 'mark',
+              properties: {
+                'data-chat-id': part.chatId,
+                'data-chat-number': String(part.number),
+                ...(isCode ? { 'data-code-mark': 'true' } : {}),
+              },
+              children: [],
+            });
+          }
         }
       } else {
         if (child.type === 'element') {

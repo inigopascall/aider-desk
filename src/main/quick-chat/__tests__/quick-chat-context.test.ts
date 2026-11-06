@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_QUICK_CHAT_SETTINGS, getQuickChatSettings } from '@common/types';
 
 import {
   QUICK_CHAT_EXPLAIN_PROMPT,
@@ -20,6 +21,12 @@ const message = (id: string, role: ContextMessage['role'], content: ContextMessa
 const settings = (value: Partial<SettingsData>): SettingsData => value as SettingsData;
 
 describe('quick-chat context', () => {
+  it('resolves quick-chat reasoning settings', () => {
+    expect(DEFAULT_QUICK_CHAT_SETTINGS.reasoning).toBeNull();
+    expect(getQuickChatSettings().reasoning).toBeNull();
+    expect(getQuickChatSettings({ quickChat: { reasoning: 'provider-default' } }).reasoning).toBeNull();
+    expect(getQuickChatSettings({ quickChat: { reasoning: 'none' } }).reasoning).toBe('none');
+  });
   it('builds the explain turn and keeps the two system-prompt paragraphs', () => {
     expect(QUICK_CHAT_EXPLAIN_PROMPT).toBe(
       "Please rephrase this part of your last reply in the most basic, plain-language, layman's terms you possibly can. Avoid jargon and technobabble. Answer as clearly and concisely as possible.",

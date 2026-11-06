@@ -18,9 +18,12 @@ export const markCodeNodes = (nodes: ReactNode, ranges: MarkRange[]): ReactNode 
       offset += text.replace(/\s/g, '').length;
       return parts.map((part, index) =>
         part.chatId ? (
-          <QuickChatMark key={index} data-chat-id={part.chatId} data-code-mark="true">
-            {part.text}
-          </QuickChatMark>
+          <>
+            <QuickChatMark key={index} data-chat-id={part.chatId} data-code-mark="true">
+              {part.text}
+            </QuickChatMark>
+            {part.number !== undefined && <QuickChatMark key={`${index}-number`} data-chat-id={part.chatId} data-chat-number={String(part.number)} />}
+          </>
         ) : (
           part.text
         ),

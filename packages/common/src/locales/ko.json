@@ -2486,6 +2486,13 @@
     "defaultModel": "기본값",
     "modelFallback": "기본값은 먼저 토픽 맵 모델, 다음으로 작업 이름 모델, 마지막으로 작업의 에이전트 모델을 사용합니다.",
     "includeRepoMappings": "저장소 매핑 포함",
-    "repoMappingsHint": "작업의 에이전트가 저장소 매핑을 포함할 때 함께 전송합니다."
+    "repoMappingsHint": "작업의 에이전트가 저장소 매핑을 포함할 때 함께 전송합니다.",
+    "settings": "빠른 채팅 설정",
+    "tabs": "빠른 채팅",
+    "unsent": "아직 보내지 않음",
+    "passageChat": "구절에 대한 채팅",
+    "questionChat": "이 답변에 대한 질문",
+    "reasoning": "추론",
+    "reasoningHint": "빠른 채팅 답변의 추론 수준입니다. 공급자 기본값은 아무것도 보내지 않습니다. 없음 또는 낮음을 선택하면 답변이 빨라집니다."
   }
 }

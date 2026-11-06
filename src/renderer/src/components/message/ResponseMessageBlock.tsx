@@ -2,14 +2,17 @@ import { clsx } from 'clsx';
 import { useMemo, useRef, useState } from 'react';
 import { LuWorkflow } from 'react-icons/lu';
 import { RiRobot2Line } from 'react-icons/ri';
-import { ResponseMessage, getWorkflowColor, type QuickChat } from '@common/types';
+import { ResponseMessage, getWorkflowColor } from '@common/types';
 
 import { useQuickChat } from '../quick-chat/context';
 import { captureQuickChatAnchor } from '../quick-chat/anchors';
 import { QuickChatMarkContext, type MarkContextValue } from '../quick-chat/mark-context';
 import { QuickChatUnderlines } from '../quick-chat/QuickChatUnderlines';
+import { numberQuickChats } from '../quick-chat/chat-labels';
 
 import { MessageBar } from './MessageBar';
+
+import type { NumberedQuickChat } from '../quick-chat/marks';
 
 import { useParsedContent } from '@/hooks/useParsedContent';
 import { useMessageSelection, flashQuoteSelection } from '@/hooks/useMessageSelection';
@@ -51,13 +54,14 @@ export const ResponseMessageBlock = ({
   const baseClasses = 'rounded-md max-w-full text-xs bg-bg-secondary text-text-primary';
 
   const workflowMeta = message.promptContext?.workflow;
-  const answered = useMemo<QuickChat[]>(
-    () =>
-      quickChat && message.finished === true && renderMarkdown
-        ? (chats ?? []).filter((chat) => chat.messageId === message.id && chat.anchor && chat.turns.some((turn) => turn.role === 'assistant'))
-        : [],
-    [quickChat, message.finished, renderMarkdown, chats, message.id],
-  );
+  const answered = useMemo<NumberedQuickChat[]>(() => {
+    const numbers = numberQuickChats(chats ?? []);
+    return quickChat && message.finished === true && renderMarkdown
+      ? (chats ?? [])
+          .filter((chat) => chat.messageId === message.id && chat.anchor && chat.turns.some((turn) => turn.role === 'assistant'))
+          .map((chat) => ({ ...chat, number: numbers.get(chat.id) }))
+      : [];
+  }, [quickChat, message.finished, renderMarkdown, chats, message.id]);
   const markContext = useMemo<MarkContextValue>(
     () => ({
       hovered,

@@ -170,7 +170,7 @@ describe('quick chat renderer integration', () => {
     fireEvent.click(screen.getByLabelText('quickChat.open'));
     expect(screen.getByLabelText('quickChat.open')).toHaveTextContent('2');
     expect(screen.getByRole('menuitem', { name: /passage/ })).toBeInTheDocument();
-    expect(screen.getByText('quickChat.general')).toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(3);
     expect(screen.getByText('quickChat.newChat')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('menuitem', { name: /passage/ }));
     expect(useQuickChatStore.getState().openSession?.chatId).toBe('c1');
@@ -322,7 +322,7 @@ describe('quick chat renderer integration', () => {
     expect(button).not.toHaveTextContent('💬');
     expect(screen.getByText('1')).toHaveClass('text-2xs');
     fireEvent.click(button);
-    expect(screen.getByRole('menu')).toHaveClass('text-xs');
+    expect(screen.getByRole('menu')).toHaveClass('text-3xs');
   });
   it('discards pending passages without adding a chat menu entry', () => {
     render(

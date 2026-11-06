@@ -1,0 +1,19 @@
+.quick-chat-number {
+  cursor: pointer;
+  user-select: none;
+}
+
+.quick-chat-number::after {
+  content: attr(data-number);
+  margin-left: 1px;
+  font-size: 0.7em;
+  font-weight: 600;
+  line-height: 0;
+  vertical-align: super;
+  color: var(--quick-chat-highlight);
+  transition: color 120ms ease;
+}
+
+.quick-chat-number[data-hovered='true']::after {
+  color: var(--quick-chat-highlight-hover);
+}

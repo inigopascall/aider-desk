@@ -57,8 +57,8 @@ const deps = () =>
     modelManager: {
       getProviders: () => [{ id: 'test', provider: { name: 'openai' } }],
       createLlm: vi.fn(async () => 'test-model' as any),
-      getProviderOptions: () => undefined,
-      getProviderParameters: () => ({}),
+      getProviderOptions: vi.fn(() => undefined),
+      getProviderParameters: vi.fn(() => ({})),
       getCacheControl: () => undefined,
       normalizeMessages: vi.fn((_p, _m, messages) => messages),
       getModelSettings: () => undefined,
@@ -403,6 +403,23 @@ describe('QuickChatManager fork', () => {
 });
 
 describe('QuickChatManager', () => {
+  it.each([
+    ['low', 'low'],
+    [undefined, undefined],
+    ['provider-default', undefined],
+  ] as const)('passes quick-chat reasoning to the model call (%s)', async (configured, expected) => {
+    const dependencies = deps();
+    dependencies.store.getSettings = () => ({ quickChat: { model: 'test/model', reasoning: configured } }) as SettingsData;
+    manager = new QuickChatManager(dependencies);
+    await manager.send(root, 'task-1', { messageId: 'a', text: 'question' });
+    expect(dependencies.modelManager.getProviderOptions).toHaveBeenCalledWith(expect.anything(), 'model', expected);
+    expect(dependencies.modelManager.getProviderParameters).toHaveBeenCalledWith(expect.anything(), 'model', expected);
+    expect(generate.mock.calls[0][0]).toEqual(expect.objectContaining(expected ? { reasoning: expected } : {}));
+    if (!expected) {
+      expect(generate.mock.calls[0][0]).not.toHaveProperty('reasoning');
+    }
+  });
+
   it('creates anchored explain chats, flattens context, persists usage, and preserves the task', async () => {
     const before = structuredClone(task.task);
     const chat = await manager.send(root, 'task-1', { messageId: 'a-2#dup3', anchor });
