@@ -98,11 +98,12 @@ describe('Power Tools - bash shell initialization', () => {
   }, 30000);
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  const getBashTool = () => {
-    const tools = createPowerToolset(mockTask, mockProfile, mockPromptContext);
+  const getBashTool = (signal?: AbortSignal) => {
+    const tools = createPowerToolset(mockTask, mockProfile, mockPromptContext, signal);
     const bashToolKey = `${POWER_TOOL_GROUP_NAME}${TOOL_GROUP_NAME_SEPARATOR}${POWER_TOOL_BASH}`;
     return tools[bashToolKey];
   };
@@ -316,6 +317,105 @@ describe('Power Tools - bash shell initialization', () => {
 
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toBe('hello\nworld\n');
+    });
+  });
+
+  describe('process completion and termination', () => {
+    const makeChild = () => {
+      const cp = new EventEmitter() as any;
+      cp.stdout = new EventEmitter();
+      cp.stderr = new EventEmitter();
+      cp.pid = 2468;
+      cp.kill = vi.fn();
+      return cp;
+    };
+
+    // The bash tool awaits its approval check before spawning, so the child
+    // exists only after a microtask. Tests await this promise before driving it.
+    const mockSpawnOnce = (): Promise<any> =>
+      new Promise((resolve) => {
+        vi.mocked(spawn).mockImplementation((() => {
+          const child = makeChild();
+          resolve(child);
+          return child;
+        }) as any);
+      });
+
+    it('collects output after exit and resolves only after close', async () => {
+      const spawned = mockSpawnOnce();
+      const resultPromise = execBash('late-output', { timeout: 10000 });
+      const child = await spawned;
+      child.stdout.emit('data', Buffer.from('before\n'));
+      child.stderr.emit('data', Buffer.from('err-before\n'));
+      child.emit('exit', 7, null);
+      child.stdout.emit('data', Buffer.from('after\n'));
+      child.stderr.emit('data', Buffer.from('err-after\n'));
+
+      let settled = false;
+      void resultPromise.then(() => {
+        settled = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(settled).toBe(false);
+
+      child.emit('close', 7, null);
+      await expect(resultPromise).resolves.toEqual({
+        stdout: 'before\nafter\n',
+        stderr: 'err-before\nerr-after\n',
+        exitCode: 7,
+      });
+    });
+
+    it('times out when exit occurs without close and kills the process group', async () => {
+      vi.useFakeTimers();
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true as any);
+      const spawned = mockSpawnOnce();
+      const resultPromise = execBash('no-close', { timeout: 10000 });
+      const child = await spawned;
+      child.emit('exit', 0, null);
+      await vi.advanceTimersByTimeAsync(10000);
+
+      await expect(resultPromise).resolves.toMatchObject({ exitCode: 124 });
+      expect(kill).toHaveBeenCalledWith(-2468, 'SIGKILL');
+    });
+
+    it('aborts with exit code 130 and SIGKILL', async () => {
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true as any);
+      const controller = new AbortController();
+      const spawned = mockSpawnOnce();
+      const resultPromise = getBashTool(controller.signal).execute(
+        { command: 'abort', timeout: 10000 },
+        { toolCallId: 'abort-test' },
+      );
+      await spawned;
+      controller.abort();
+
+      await expect(resultPromise).resolves.toMatchObject({ exitCode: 130, stderr: 'Operation was cancelled by user.' });
+      expect(kill).toHaveBeenCalledWith(-2468, 'SIGKILL');
+    });
+
+    it('maps spawn errors to exit code 1', async () => {
+      vi.mocked(spawn).mockImplementation((() => {
+        const child = makeChild();
+        setTimeout(() => child.emit('error', new Error('spawn failed')), 0);
+        return child;
+      }) as any);
+
+      await expect(execBash('spawn-error')).resolves.toEqual({ stdout: '', stderr: 'spawn failed', exitCode: 1 });
+    });
+
+    it('finalizes stderr even when an override is returned', async () => {
+      const { BoundedOutputAccumulator } = await import('../../utils');
+      const finish = vi.spyOn(BoundedOutputAccumulator.prototype, 'finish');
+      vi.mocked(spawn).mockImplementation((() => {
+        const child = makeChild();
+        setTimeout(() => child.emit('error', new Error('failed')), 0);
+        return child;
+      }) as any);
+
+      await execBash('override-finalization');
+      expect(finish).toHaveBeenCalledTimes(2);
+      finish.mockRestore();
     });
   });
 });

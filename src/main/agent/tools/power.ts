@@ -842,7 +842,8 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
 
           try {
             const truncatedStdout = await finishOutput(stdoutAccumulator);
-            const truncatedStderr = stderrOverride ?? (await finishOutput(stderrAccumulator));
+            const finalizedStderr = await finishOutput(stderrAccumulator);
+            const truncatedStderr = stderrOverride ?? finalizedStderr;
 
             resolve({ stdout: truncatedStdout, stderr: truncatedStderr, exitCode });
           } catch (error) {
@@ -958,6 +959,18 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
           });
 
           childProcess.on('exit', (code: number | null, signal: string | null) => {
+            if (!isResolved) {
+              if (code !== null) {
+                exitCode = code;
+              } else if (signal === 'SIGTERM') {
+                exitCode = 124; // Timeout exit code
+              } else {
+                exitCode = 1;
+              }
+            }
+          });
+
+          childProcess.on('close', (code: number | null, signal: string | null) => {
             if (!isResolved) {
               if (code !== null) {
                 exitCode = code;
