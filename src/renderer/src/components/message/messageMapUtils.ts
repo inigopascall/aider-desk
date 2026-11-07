@@ -18,8 +18,10 @@ export type MessageMapTurn = {
   number: number;
   startIndex: number;
   userIndex: number | null;
+  userMessageId: string | null;
   userPreview: string;
   lastAssistantIndex: number | null;
+  lastAssistantMessageId: string | null;
   lastAssistantPreview: string;
 };
 
@@ -65,12 +67,15 @@ export const createMessageMapTurns = (messages: Message[]): MessageMapTurn[] => 
         number: turns.length + 1,
         startIndex: entry.index,
         userIndex: isUser ? entry.index : null,
+        userMessageId: isUser ? entry.messageId : null,
         userPreview: isUser ? entry.preview : '',
         lastAssistantIndex: isUser ? null : entry.index,
+        lastAssistantMessageId: isUser ? null : entry.messageId,
         lastAssistantPreview: isUser ? '' : entry.preview,
       });
     } else {
       currentTurn.lastAssistantIndex = entry.index;
+      currentTurn.lastAssistantMessageId = entry.messageId;
       currentTurn.lastAssistantPreview = entry.preview;
     }
   }
@@ -84,6 +89,7 @@ export type MessageMapMarkerItem = {
   role: MessageMapRole;
   index: number;
   preview: string;
+  messageId: string;
 };
 
 // Flattens turns into individually navigable markers: a green user-prompt marker and a blue
@@ -93,7 +99,14 @@ export const createMessageMapMarkers = (turns: MessageMapTurn[]): MessageMapMark
 
   for (const turn of turns) {
     if (turn.userIndex !== null) {
-      markers.push({ id: `${turn.id}-user`, turnNumber: turn.number, role: MessageMapRole.User, index: turn.userIndex, preview: turn.userPreview });
+      markers.push({
+        id: `${turn.id}-user`,
+        turnNumber: turn.number,
+        role: MessageMapRole.User,
+        index: turn.userIndex,
+        preview: turn.userPreview,
+        messageId: turn.userMessageId!,
+      });
     }
     if (turn.lastAssistantIndex !== null) {
       markers.push({
@@ -102,6 +115,7 @@ export const createMessageMapMarkers = (turns: MessageMapTurn[]): MessageMapMark
         role: MessageMapRole.Assistant,
         index: turn.lastAssistantIndex,
         preview: turn.lastAssistantPreview,
+        messageId: turn.lastAssistantMessageId!,
       });
     }
   }
@@ -122,29 +136,4 @@ export const getActiveMarkerId = (markers: MessageMapMarkerItem[], visibleIndex:
     }
   }
   return (active ?? userMarkers[0])?.id ?? null;
-};
-
-/** One marker per bookmarked message, in rendered order; the preview is the bookmark's label. */
-export const createBookmarkMarkers = (messages: Message[], bookmarks: Record<string, { label: string }>): MessageMapMarkerItem[] =>
-  createMessageMapEntries(messages)
-    .filter((entry) => entry.messageId in bookmarks)
-    .map((entry, position) => ({
-      id: entry.id,
-      turnNumber: position + 1,
-      role: entry.role,
-      index: entry.index,
-      preview: bookmarks[entry.messageId].label || entry.preview,
-    }));
-
-/** The bookmark nearest above the scroll position, or the first bookmark. */
-export const getActiveBookmarkMarkerId = (markers: MessageMapMarkerItem[], visibleIndex: number): string | null => {
-  let active: MessageMapMarkerItem | undefined;
-  for (const marker of markers) {
-    if (marker.index <= visibleIndex) {
-      active = marker;
-    } else {
-      break;
-    }
-  }
-  return (active ?? markers[0])?.id ?? null;
 };

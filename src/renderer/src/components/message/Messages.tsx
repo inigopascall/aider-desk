@@ -10,6 +10,7 @@ import { MessageMap } from './MessageMap';
 import { resolveTopLevelMessageId } from './resolve-scroll-target';
 
 import { useScrollingPaused } from '@/hooks/useScrollingPaused';
+import { useAltScrollAcceleration } from '@/hooks/useAltScrollAcceleration';
 import { useUserMessageNavigation } from '@/hooks/useUserMessageNavigation';
 import { MessagesTaskProvider } from '@/contexts/MessagesTaskContext';
 import { useProcessedMessages } from '@/hooks/useProcessedMessages';
@@ -17,7 +18,6 @@ import { composeMessagesWithWorkflowRuns } from '@/utils/workflow-messages';
 import { EMPTY_WORKFLOW_RUNS, WorkflowRunState } from '@/stores/taskStore';
 import { IconButton } from '@/components/common/IconButton';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { useTaskBookmarks } from '@/stores/bookmarkStore';
 
 export type MessagesRef = {
   exportToImage: () => void;
@@ -68,9 +68,9 @@ const MessagesComponent = forwardRef<MessagesRef, Props>(
   ) => {
     const { t } = useTranslation();
     const showMessageMap = useSettingsStore((state) => state.settings?.showMessageMap ?? true);
-    const hasBookmarks = Object.keys(useTaskBookmarks(taskId)).length > 0;
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const messagesContainerRef = useRef<HTMLDivElement>(null);
+    const isAltScrolling = useAltScrollAcceleration(messagesContainerRef);
     const [visibleIndex, setVisibleIndex] = useState(0);
 
     const activityMessageId = useMemo(() => {
@@ -143,7 +143,10 @@ const MessagesComponent = forwardRef<MessagesRef, Props>(
         const element = messagesContainerRef.current?.children.item(index);
         if (element) {
           setScrollingPaused(true);
-          element.scrollIntoView({ behavior: animated ? 'smooth' : 'instant', block: 'start' });
+          element.scrollIntoView({
+            behavior: animated ? 'smooth' : 'instant',
+            block: 'start',
+          });
         }
       },
       [setScrollingPaused],
@@ -171,7 +174,7 @@ const MessagesComponent = forwardRef<MessagesRef, Props>(
 
     useEffect(() => {
       const container = messagesContainerRef.current;
-      if (!showMessageMap || !hasBookmarks || !container) {
+      if (!showMessageMap || !container) {
         return undefined;
       }
       let frame: number | null = null;
@@ -192,7 +195,7 @@ const MessagesComponent = forwardRef<MessagesRef, Props>(
           cancelAnimationFrame(frame);
         }
       };
-    }, [getVisibleIndex, showMessageMap, hasBookmarks]);
+    }, [getVisibleIndex, showMessageMap]);
 
     useEffect(() => {
       onContainerRef?.(messagesContainerRef.current);
@@ -245,7 +248,11 @@ const MessagesComponent = forwardRef<MessagesRef, Props>(
         <div className="relative flex flex-col h-full">
           <div
             ref={messagesContainerRef}
-            className="flex flex-col flex-grow overflow-y-auto max-h-full p-4 pb-2 scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth space-y-2"
+            className={`flex flex-col flex-grow overflow-y-auto max-h-full p-4 pb-2 scrollbar-thin scrollbar-track-bg-primary-light space-y-2 ${
+              isAltScrolling
+                ? 'scrollbar-thumb-agent-repo-map hover:scrollbar-thumb-agent-repo-map'
+                : 'scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth'
+            }`}
             {...eventHandlers}
           >
             {processedMessages.map((message) => (
@@ -271,7 +278,7 @@ const MessagesComponent = forwardRef<MessagesRef, Props>(
             ))}
             <div ref={messagesEndRef} />
           </div>
-          {showMessageMap && hasBookmarks && (
+          {showMessageMap && (
             <MessageMap
               key={taskId}
               taskId={taskId}

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { MdKeyboardArrowDown, MdKeyboardArrowUp, MdKeyboardDoubleArrowDown } from 'react-icons/md';
 import { Message } from '@common/types';
 
-import { createBookmarkMarkers, getActiveBookmarkMarkerId } from './messageMapUtils';
+import { createMessageMapMarkers, createMessageMapTurns, getActiveMarkerId } from './messageMapUtils';
 import { MessageMapMarker } from './MessageMapMarker';
 
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -17,19 +17,20 @@ type Props = {
   onScrollToBottom: () => void;
 };
 
-/** Map of the task's bookmarked messages at the left of the message list; hidden when the task has no bookmarks. */
+/** Map of conversation turn markers at the left of the message list, with bookmarked messages highlighted. */
 export const MessageMap = memo(({ taskId, messages, visibleIndex, onNavigate, onScrollToBottom }: Props) => {
   const { t } = useTranslation();
   const bookmarks = useTaskBookmarks(taskId);
-  const markers = useMemo(() => createBookmarkMarkers(messages, bookmarks), [messages, bookmarks]);
-  const activeMarkerId = useMemo(() => getActiveBookmarkMarkerId(markers, visibleIndex), [markers, visibleIndex]);
+  const markers = useMemo(() => createMessageMapMarkers(createMessageMapTurns(messages)), [messages]);
+  const bookmarkMarkers = useMemo(() => markers.filter((marker) => marker.messageId in bookmarks), [markers, bookmarks]);
+  const activeMarkerId = useMemo(() => getActiveMarkerId(markers, visibleIndex), [markers, visibleIndex]);
 
   if (markers.length === 0) {
     return null;
   }
 
-  const previous = [...markers].reverse().find((marker) => marker.index < visibleIndex);
-  const next = markers.find((marker) => marker.index > visibleIndex);
+  const previous = [...bookmarkMarkers].reverse().find((marker) => marker.index < visibleIndex);
+  const next = bookmarkMarkers.find((marker) => marker.index > visibleIndex);
 
   const buttonClassName =
     'flex h-6 w-7 shrink-0 items-center justify-center text-text-muted opacity-0 transition-opacity duration-200 hover:text-text-primary group-hover:opacity-100 disabled:opacity-30 focus-visible:outline focus-visible:outline-1 focus-visible:outline-text-primary rounded-sm';
@@ -37,7 +38,7 @@ export const MessageMap = memo(({ taskId, messages, visibleIndex, onNavigate, on
   return (
     <nav
       aria-label={t('messages.map.title')}
-      className="group absolute left-0 top-1/2 z-20 flex max-h-[calc(100%-4rem)] w-8 origin-left -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-r-md border-y border-r border-transparent bg-bg-primary-light/0 py-1.5 opacity-10 transition-all duration-200 hover:max-h-[calc((100%-4rem)/3)] hover:translate-x-0 hover:scale-[3] hover:border-border-default hover:bg-bg-primary-light hover:opacity-100"
+      className="group absolute left-0 top-1/2 z-20 flex max-h-[calc(100%-4rem)] w-8 -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-r-md border-y border-r border-transparent bg-bg-primary-light/0 py-1.5 opacity-10 transition-all duration-200 hover:translate-x-0 hover:border-border-default hover:bg-bg-primary-light hover:opacity-100"
     >
       <Tooltip content={t('messages.map.previousBookmark')} side="right">
         <button
@@ -58,6 +59,7 @@ export const MessageMap = memo(({ taskId, messages, visibleIndex, onNavigate, on
             role={marker.role}
             index={marker.index}
             preview={marker.preview}
+            bookmarked={marker.messageId in bookmarks}
             active={activeMarkerId === marker.id}
             onNavigate={onNavigate}
           />

@@ -374,13 +374,13 @@ code {
   line-height: 1.6;
 }
 
-/* The global switch disables CSS motion; Toastify is exempt for dismissal; token footprint spans use finite width transitions. */
+/* The global switch disables ongoing CSS motion. Finite, user-initiated transitions are exempt: Toastify dismissal, token footprint widths, and the topic scroll bar's fades. */
 body.disable-css-streaming-animations
-  *:not(.Toastify):not(.Toastify *):not(.token-footprint-motion),
+  *:not(.Toastify):not(.Toastify *):not(.token-footprint-motion):not(.topic-scroll-bar-motion),
 body.disable-css-streaming-animations
-  *:not(.Toastify):not(.Toastify *):not(.token-footprint-motion)::before,
+  *:not(.Toastify):not(.Toastify *):not(.token-footprint-motion):not(.topic-scroll-bar-motion)::before,
 body.disable-css-streaming-animations
-  *:not(.Toastify):not(.Toastify *):not(.token-footprint-motion)::after {
+  *:not(.Toastify):not(.Toastify *):not(.token-footprint-motion):not(.topic-scroll-bar-motion)::after {
   animation: none !important;
   transition: none !important;
 }

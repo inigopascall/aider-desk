@@ -75,6 +75,7 @@ import { TaskInfoPanel } from '@/components/message/TaskInfoPanel';
 import { getSessionKey, useTerminalVisible, toggleTerminalVisible, setTerminalVisible } from '@/stores/terminalStore';
 import { usePendingMessageScroll } from '@/components/task-navigation/hooks';
 import { TopicMapModal } from '@/components/task-navigation/TopicMapModal';
+import { TopicScrollBar } from '@/components/task-navigation/TopicScrollBar';
 import { QuickChatProvider } from '@/components/quick-chat/QuickChatProvider';
 import { appendQuoteToDraft } from '@/utils/quote-text';
 
@@ -936,7 +937,11 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
     const handleCreateSubtask = useCallback(
       async (args?: string) => {
         try {
-          await api.createNewTask(projectDir, { parentId: task.id, name: args || undefined, activate: true });
+          await api.createNewTask(projectDir, {
+            parentId: task.id,
+            name: args || undefined,
+            activate: true,
+          });
         } catch (error) {
           showErrorNotification(error instanceof Error ? error.message : String(error));
         }
@@ -981,7 +986,20 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
             onRestartAiderConnector={handleRestartAiderConnector}
             disabled={!!selectedWorkflowId}
           />
-          <ContextUsageBar task={task} mode={currentMode} maxInputTokens={maxInputTokens} contextFiles={contextFiles} onScrollToMessage={handleScrollToMessage} />
+          <ContextUsageBar
+            task={task}
+            mode={currentMode}
+            maxInputTokens={maxInputTokens}
+            contextFiles={contextFiles}
+            onScrollToMessage={handleScrollToMessage}
+          />
+          <TopicScrollBar
+            key={`topic-scroll-${task.id}`}
+            task={task}
+            messages={displayedMessages}
+            container={searchContainer}
+            active={isActive && isProjectActive && !isSwitchingTask}
+          />
           <div ref={messagesSectionRef} className={clsx('overflow-y-hidden relative flex flex-col', promptAreaMaximized ? 'h-0 flex-grow-0' : 'flex-grow')}>
             {renderSearchInput()}
             {!loading && todoListVisible && (

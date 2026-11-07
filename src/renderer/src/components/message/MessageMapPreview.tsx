@@ -7,9 +7,10 @@ type Props = {
   turnNumber: number;
   role: MessageMapRole;
   preview: string;
+  bookmarked: boolean;
 };
 
-export const MessageMapPreview = ({ turnNumber, role, preview }: Props) => {
+export const MessageMapPreview = ({ turnNumber, role, preview, bookmarked }: Props) => {
   const { t } = useTranslation();
   const isUser = role === MessageMapRole.User;
   const label = isUser ? t('messages.map.userPrompt') : t('messages.map.assistantReply');
@@ -19,12 +20,13 @@ export const MessageMapPreview = ({ turnNumber, role, preview }: Props) => {
       <div className="flex items-center gap-1.5">
         <span
           className={clsx('h-1.5 w-1.5 shrink-0 rounded-full', {
-            'bg-success-light': isUser,
-            'bg-info-light': !isUser,
+            'bg-yellow-400': bookmarked,
+            'bg-success-light': isUser && !bookmarked,
+            'bg-info-light': !isUser && !bookmarked,
           })}
         />
         <span className="text-4xs font-semibold uppercase tracking-wide text-text-muted">
-          {t('messages.map.bookmark', { number: turnNumber })} · {label}
+          {t('messages.map.turn', { number: turnNumber })} · {label}
         </span>
       </div>
       <p className="line-clamp-4 whitespace-pre-wrap break-words text-3xs text-text-secondary">{preview || t('messages.map.emptyPreview')}</p>

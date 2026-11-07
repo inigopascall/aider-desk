@@ -13,13 +13,13 @@ import { resolveTopLevelMessageId } from './resolve-scroll-target';
 
 import { IconButton } from '@/components/common/IconButton';
 import { useUserMessageNavigation } from '@/hooks/useUserMessageNavigation';
+import { useAltScrollAcceleration } from '@/hooks/useAltScrollAcceleration';
 import { MessagesTaskProvider } from '@/contexts/MessagesTaskContext';
 import { useProcessedMessages } from '@/hooks/useProcessedMessages';
 import { composeMessagesWithWorkflowRuns } from '@/utils/workflow-messages';
 import { EMPTY_WORKFLOW_RUNS, WorkflowRunState } from '@/stores/taskStore';
 import { useVirtualizedListActivation } from '@/hooks/useVirtualizedListActivation';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { useTaskBookmarks } from '@/stores/bookmarkStore';
 import { getVirtualizedListBottomOffset } from '@/utils/virtualizedList';
 
 export type VirtualizedMessagesRef = {
@@ -73,7 +73,6 @@ const VirtualizedMessagesComponent = forwardRef<VirtualizedMessagesRef, Props>(
   ) => {
     const { t } = useTranslation();
     const showMessageMap = useSettingsStore((state) => state.settings?.showMessageMap ?? true);
-    const hasBookmarks = Object.keys(useTaskBookmarks(taskId)).length > 0;
     const listRef = useRef<LegendListRef>(null);
     const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null);
 
@@ -132,7 +131,13 @@ const VirtualizedMessagesComponent = forwardRef<VirtualizedMessagesRef, Props>(
         element.scrollTop = target;
       }
     }, [isActive]);
-    const isRestoringRef = useVirtualizedListActivation({ isActive, listRef, itemKeys, scrollingPausedRef, onRestored: alignToBottom });
+    const isRestoringRef = useVirtualizedListActivation({
+      isActive,
+      listRef,
+      itemKeys,
+      scrollingPausedRef,
+      onRestored: alignToBottom,
+    });
 
     const updateScrollingPaused = useCallback((paused: boolean) => {
       scrollingPausedRef.current = paused;
@@ -152,6 +157,7 @@ const VirtualizedMessagesComponent = forwardRef<VirtualizedMessagesRef, Props>(
     }, [onContainerRef, scrollContainer]);
 
     const scrollContainerRef = useMemo(() => ({ current: scrollContainer }) as RefObject<HTMLDivElement | null>, [scrollContainer]);
+    const isAltScrolling = useAltScrollAcceleration(scrollContainerRef);
 
     useEffect(() => {
       const element = scrollContainer;
@@ -194,7 +200,9 @@ const VirtualizedMessagesComponent = forwardRef<VirtualizedMessagesRef, Props>(
       };
 
       element.addEventListener('wheel', handleWheel);
-      element.addEventListener('touchstart', handleTouchStart, { passive: true });
+      element.addEventListener('touchstart', handleTouchStart, {
+        passive: true,
+      });
       element.addEventListener('touchmove', handleTouchMove, { passive: true });
       element.addEventListener('pointerdown', handlePointerDown);
       window.addEventListener('pointerup', handlePointerUp);
@@ -302,7 +310,11 @@ const VirtualizedMessagesComponent = forwardRef<VirtualizedMessagesRef, Props>(
 
         isProgrammaticScrollRef.current = true;
         updateScrollingPaused(true);
-        void listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0 });
+        void listRef.current?.scrollToIndex({
+          index,
+          animated: true,
+          viewPosition: 0,
+        });
 
         window.setTimeout(() => {
           const element = listRef.current?.getScrollableNode()?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(resolvedId)}"]`);
@@ -337,7 +349,11 @@ const VirtualizedMessagesComponent = forwardRef<VirtualizedMessagesRef, Props>(
       (index: number, animated = true) => {
         isProgrammaticScrollRef.current = true;
         updateScrollingPaused(true);
-        void listRef.current?.scrollToIndex({ index, animated, viewPosition: 0 });
+        void listRef.current?.scrollToIndex({
+          index,
+          animated,
+          viewPosition: 0,
+        });
       },
       [updateScrollingPaused],
     );
@@ -469,9 +485,14 @@ const VirtualizedMessagesComponent = forwardRef<VirtualizedMessagesRef, Props>(
             initialScrollAtEnd
             alwaysRender={{ keys: userMessageIds }}
             drawDistance={250}
-            className="absolute inset-0 scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth px-4"
+            className={twMerge(
+              'absolute inset-0 scrollbar-thin scrollbar-track-bg-primary-light px-4',
+              isAltScrolling
+                ? 'scrollbar-thumb-agent-repo-map hover:scrollbar-thumb-agent-repo-map'
+                : 'scrollbar-thumb-bg-tertiary hover:scrollbar-thumb-bg-fourth',
+            )}
           />
-          {showMessageMap && hasBookmarks && (
+          {showMessageMap && (
             <MessageMap
               key={`map-${taskId}`}
               taskId={taskId}

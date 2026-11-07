@@ -65,7 +65,7 @@ describe('MessageMap streaming performance', () => {
     expect(markerRenderCount()).toBe(1);
   });
 
-  it('rerenders only the two affected markers when the active bookmark changes', () => {
+  it('rerenders only the two affected markers when the active user marker changes', () => {
     const props = createProps();
     const { rerender } = render(<MessageMap {...props} />);
     translate.mockClear();
@@ -82,7 +82,11 @@ describe('MessageMap streaming performance', () => {
     const nextMessages: Message[] = [props.messages[0], { id: 'tool', type: 'tool', content: '' }, ...props.messages.slice(1)];
 
     rerender(<MessageMap {...props} messages={nextMessages} />);
-    fireEvent.click(screen.getByRole('button', { name: 'messages.map.goToMessage messages.map.assistantReply 4' }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'messages.map.goToMessage messages.map.assistantReply 2',
+      }),
+    );
 
     expect(props.onNavigate).toHaveBeenCalledExactlyOnceWith(4, false);
   });
@@ -93,7 +97,11 @@ describe('MessageMap streaming performance', () => {
     const onNavigate = vi.fn();
 
     rerender(<MessageMap {...props} onNavigate={onNavigate} />);
-    fireEvent.click(screen.getByRole('button', { name: 'messages.map.goToMessage messages.map.assistantReply 4' }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'messages.map.goToMessage messages.map.assistantReply 2',
+      }),
+    );
 
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith(3, false);
     expect(props.onNavigate).not.toHaveBeenCalled();

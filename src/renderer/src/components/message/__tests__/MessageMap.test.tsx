@@ -51,7 +51,9 @@ describe('MessageMap', () => {
   it('previews the assistant reply on hover without navigating and navigates to it on click', async () => {
     const onNavigate = vi.fn();
     renderMap({ onNavigate });
-    const marker = screen.getByRole('button', { name: markerName(MessageMapRole.Assistant, 4) });
+    const marker = screen.getByRole('button', {
+      name: markerName(MessageMapRole.Assistant, 2),
+    });
 
     fireEvent.pointerEnter(marker);
     await waitFor(() => expect(screen.getByText('Latest answer')).toBeInTheDocument());
@@ -67,7 +69,9 @@ describe('MessageMap', () => {
     const { rerender } = renderMap({ onNavigate });
     const updatedMessages = messages.map((message) => (message.id === 'assistant-2' ? { ...message, content: 'Latest answer continued' } : message));
     rerender(<MessageMap taskId="task-1" messages={updatedMessages} visibleIndex={0} onNavigate={onNavigate} onScrollToBottom={vi.fn()} />);
-    const marker = screen.getByRole('button', { name: markerName(MessageMapRole.Assistant, 4) });
+    const marker = screen.getByRole('button', {
+      name: markerName(MessageMapRole.Assistant, 2),
+    });
 
     fireEvent.pointerEnter(marker);
     await waitFor(() => expect(screen.getByText('Latest answer continued')).toBeInTheDocument());
@@ -80,14 +84,16 @@ describe('MessageMap', () => {
     const onNavigate = vi.fn();
     renderMap({ onNavigate });
 
-    fireEvent.click(screen.getByRole('button', { name: markerName(MessageMapRole.User, 3) }));
+    fireEvent.click(screen.getByRole('button', { name: markerName(MessageMapRole.User, 2) }));
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith(3, false);
   });
 
   it('previews on keyboard focus without navigating', async () => {
     const onNavigate = vi.fn();
     renderMap({ onNavigate });
-    const marker = screen.getByRole('button', { name: markerName(MessageMapRole.User, 1) });
+    const marker = screen.getByRole('button', {
+      name: markerName(MessageMapRole.User, 1),
+    });
 
     fireEvent.focus(marker);
     await waitFor(() => expect(screen.getByText('First question')).toBeInTheDocument());
@@ -96,14 +102,21 @@ describe('MessageMap', () => {
   });
 
   it('colors user markers green and assistant markers blue', () => {
+    useBookmarkStore.setState({ bookmarksByTask: {} });
     renderMap();
     expect(screen.getByRole('button', { name: markerName(MessageMapRole.User, 1) }).firstChild).toHaveClass('bg-success-light');
-    expect(screen.getByRole('button', { name: markerName(MessageMapRole.Assistant, 2) }).firstChild).toHaveClass('bg-info-light');
+    expect(
+      screen.getByRole('button', {
+        name: markerName(MessageMapRole.Assistant, 2),
+      }).firstChild,
+    ).toHaveClass('bg-info-light');
   });
 
   it('marks the nearest bookmarked message at or before the visible index', () => {
     const { rerender } = renderMap({ visibleIndex: 0 });
-    const firstMarker = screen.getByRole('button', { name: markerName(MessageMapRole.User, 1) });
+    const firstMarker = screen.getByRole('button', {
+      name: markerName(MessageMapRole.User, 1),
+    });
     expect(firstMarker).toHaveAttribute('aria-current', 'true');
     expect(firstMarker.firstChild).toHaveClass('ring-1');
 
@@ -111,14 +124,21 @@ describe('MessageMap', () => {
       rerender(<MessageMap taskId="task-1" messages={messages} visibleIndex={visibleIndex} onNavigate={vi.fn()} onScrollToBottom={vi.fn()} />);
 
     renderAt(2);
-    expect(screen.getByRole('button', { name: markerName(MessageMapRole.Assistant, 2) })).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByRole('button', { name: markerName(MessageMapRole.User, 1) })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: markerName(MessageMapRole.User, 1) })).toHaveAttribute('aria-current', 'true');
+    expect(
+      screen.getByRole('button', {
+        name: markerName(MessageMapRole.Assistant, 1),
+      }),
+    ).not.toHaveAttribute('aria-current');
 
     renderAt(4);
-    expect(screen.getByRole('button', { name: markerName(MessageMapRole.Assistant, 4) })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: markerName(MessageMapRole.User, 2) })).toHaveAttribute('aria-current', 'true');
     expect(screen.getByRole('button', { name: markerName(MessageMapRole.User, 1) })).not.toHaveAttribute('aria-current');
-    expect(screen.getByRole('button', { name: markerName(MessageMapRole.Assistant, 2) })).not.toHaveAttribute('aria-current');
-    expect(screen.getByRole('button', { name: markerName(MessageMapRole.User, 3) })).not.toHaveAttribute('aria-current');
+    expect(
+      screen.getByRole('button', {
+        name: markerName(MessageMapRole.Assistant, 2),
+      }),
+    ).not.toHaveAttribute('aria-current');
   });
 
   it('becomes opaque only on hover, has a solid background and no left border', () => {
@@ -127,6 +147,25 @@ describe('MessageMap', () => {
     expect(nav).toHaveClass('opacity-10', 'hover:opacity-100', 'border-y', 'border-r', 'hover:bg-bg-primary-light');
     expect(nav.className).not.toContain('focus-within:opacity-100');
     expect(nav.className).not.toMatch(/(^|\s)border-l(\s|$)/);
+    expect(nav.className).not.toContain('hover:scale-[3]');
+    expect(nav.className).not.toContain('origin-left');
+    expect(nav.className).not.toContain('hover:max-h');
+  });
+
+  it('uses yellow for bookmarked user and assistant pills instead of role colours', () => {
+    renderMap();
+    expect(screen.getByRole('button', { name: markerName(MessageMapRole.User, 1) }).firstChild).toHaveClass('bg-yellow-400');
+    expect(screen.getByRole('button', { name: markerName(MessageMapRole.User, 1) }).firstChild).not.toHaveClass('bg-success-light');
+    expect(
+      screen.getByRole('button', {
+        name: markerName(MessageMapRole.Assistant, 1),
+      }).firstChild,
+    ).toHaveClass('bg-yellow-400');
+    expect(
+      screen.getByRole('button', {
+        name: markerName(MessageMapRole.Assistant, 1),
+      }).firstChild,
+    ).not.toHaveClass('bg-info-light');
   });
 
   it('navigates between bookmarks and scrolls to bottom', () => {
@@ -160,26 +199,66 @@ describe('MessageMap', () => {
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
   });
 
-  it('hides the map without bookmarks', () => {
+  it('shows the map without bookmarks', () => {
     useBookmarkStore.setState({ bookmarksByTask: {} });
     renderMap();
-    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+    expect(screen.getByRole('navigation')).toBeInTheDocument();
   });
 });
 
 describe('createMessageMapTurns', () => {
   it('groups assistant replies under the preceding user prompt and tracks the last reply', () => {
     expect(createMessageMapTurns(messages)).toEqual([
-      { id: '0-user-1', number: 1, startIndex: 0, userIndex: 0, userPreview: 'First question', lastAssistantIndex: 2, lastAssistantPreview: 'First answer' },
-      { id: '3-user-2', number: 2, startIndex: 3, userIndex: 3, userPreview: 'Second question', lastAssistantIndex: 4, lastAssistantPreview: 'Latest answer' },
+      {
+        id: '0-user-1',
+        number: 1,
+        startIndex: 0,
+        userIndex: 0,
+        userMessageId: 'user-1',
+        userPreview: 'First question',
+        lastAssistantIndex: 2,
+        lastAssistantMessageId: 'assistant-1',
+        lastAssistantPreview: 'First answer',
+      },
+      {
+        id: '3-user-2',
+        number: 2,
+        startIndex: 3,
+        userIndex: 3,
+        userMessageId: 'user-2',
+        userPreview: 'Second question',
+        lastAssistantIndex: 4,
+        lastAssistantMessageId: 'assistant-2',
+        lastAssistantPreview: 'Latest answer',
+      },
     ]);
   });
 
   it('creates a leading turn without a user prompt for replies before the first user message', () => {
     const turns = createMessageMapTurns([{ id: 'assistant-0', type: 'response', content: 'Intro' }, messages[0], messages[2]]);
     expect(turns).toEqual([
-      { id: '0-assistant-0', number: 1, startIndex: 0, userIndex: null, userPreview: '', lastAssistantIndex: 0, lastAssistantPreview: 'Intro' },
-      { id: '1-user-1', number: 2, startIndex: 1, userIndex: 1, userPreview: 'First question', lastAssistantIndex: 2, lastAssistantPreview: 'First answer' },
+      {
+        id: '0-assistant-0',
+        number: 1,
+        startIndex: 0,
+        userIndex: null,
+        userMessageId: null,
+        userPreview: '',
+        lastAssistantIndex: 0,
+        lastAssistantMessageId: 'assistant-0',
+        lastAssistantPreview: 'Intro',
+      },
+      {
+        id: '1-user-1',
+        number: 2,
+        startIndex: 1,
+        userIndex: 1,
+        userMessageId: 'user-1',
+        userPreview: 'First question',
+        lastAssistantIndex: 2,
+        lastAssistantMessageId: 'assistant-1',
+        lastAssistantPreview: 'First answer',
+      },
     ]);
   });
 
@@ -188,7 +267,11 @@ describe('createMessageMapTurns', () => {
       id: 'compact',
       type: 'assistant-group',
       content: '',
-      responseMessage: { id: 'response', type: 'response', content: 'Compact answer' },
+      responseMessage: {
+        id: 'response',
+        type: 'response',
+        content: 'Compact answer',
+      },
       toolMessages: [],
     };
     const group: GroupMessage = {
@@ -216,16 +299,51 @@ describe('createMessageMapTurns', () => {
 describe('createMessageMapMarkers', () => {
   it('creates a green user marker and a blue last-assistant marker per turn in scroll order', () => {
     expect(createMessageMapMarkers(createMessageMapTurns(messages))).toEqual([
-      { id: '0-user-1-user', turnNumber: 1, role: MessageMapRole.User, index: 0, preview: 'First question' },
-      { id: '0-user-1-assistant', turnNumber: 1, role: MessageMapRole.Assistant, index: 2, preview: 'First answer' },
-      { id: '3-user-2-user', turnNumber: 2, role: MessageMapRole.User, index: 3, preview: 'Second question' },
-      { id: '3-user-2-assistant', turnNumber: 2, role: MessageMapRole.Assistant, index: 4, preview: 'Latest answer' },
+      {
+        id: '0-user-1-user',
+        turnNumber: 1,
+        role: MessageMapRole.User,
+        index: 0,
+        messageId: 'user-1',
+        preview: 'First question',
+      },
+      {
+        id: '0-user-1-assistant',
+        turnNumber: 1,
+        role: MessageMapRole.Assistant,
+        index: 2,
+        messageId: 'assistant-1',
+        preview: 'First answer',
+      },
+      {
+        id: '3-user-2-user',
+        turnNumber: 2,
+        role: MessageMapRole.User,
+        index: 3,
+        messageId: 'user-2',
+        preview: 'Second question',
+      },
+      {
+        id: '3-user-2-assistant',
+        turnNumber: 2,
+        role: MessageMapRole.Assistant,
+        index: 4,
+        messageId: 'assistant-2',
+        preview: 'Latest answer',
+      },
     ]);
   });
 
   it('omits the missing side when a turn only has one role', () => {
     expect(createMessageMapMarkers(createMessageMapTurns([{ id: 'u', type: 'user', content: 'Question' }]))).toEqual([
-      { id: '0-u-user', turnNumber: 1, role: MessageMapRole.User, index: 0, preview: 'Question' },
+      {
+        id: '0-u-user',
+        turnNumber: 1,
+        role: MessageMapRole.User,
+        index: 0,
+        messageId: 'u',
+        preview: 'Question',
+      },
     ]);
   });
 });
