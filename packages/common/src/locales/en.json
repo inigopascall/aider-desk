@@ -2119,7 +2119,8 @@
     "tools": "Tools",
     "model": "Model",
     "selectProfile": "Select...",
-    "useAsProjectDefault": "Use as project default"
+    "useAsProjectDefault": "Use as project default",
+    "loadError": "Agent profile failed to load: {{filePath}}. Any previously loaded version stays in use until the file is fixed. {{message}}"
   },
   "projectBar": {
     "editFormatTooltip": "This is the format used for editing code. Changing it might cause the model to not perform as expected.",

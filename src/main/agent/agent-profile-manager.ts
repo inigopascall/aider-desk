@@ -118,6 +118,9 @@ export class AgentProfileManager {
   // Single profiles map - the core simplification
   private profiles: Map<string, AgentProfileContext> = new Map();
 
+  // Profile load errors by config.json path; surfaced with every profiles update
+  private profileLoadErrors: Map<string, string> = new Map();
+
   // Directory watching (one watcher per directory)
   private directoryWatchers: Map<string, FSWatcher> = new Map(); // agentsDir → watcher
 
@@ -175,6 +178,9 @@ export class AgentProfileManager {
 
     profilesToRemove.forEach((profileId) => this.profiles.delete(profileId));
 
+    // Drop pending load errors for this project's profiles
+    this.clearLoadErrorsUnder(projectAgentsDir);
+
     // Clean up directory watcher
     const watcher = this.directoryWatchers.get(projectAgentsDir);
     if (watcher) {
@@ -185,7 +191,8 @@ export class AgentProfileManager {
 
   public sendAgentProfilesUpdated(): void {
     const allProfiles = this.getAllProfiles();
-    this.eventManager.sendAgentProfilesUpdated(allProfiles);
+    const loadErrors = Array.from(this.profileLoadErrors.entries()).map(([filePath, message]) => ({ filePath, message }));
+    this.eventManager.sendAgentProfilesUpdated(allProfiles, loadErrors);
   }
 
   private async initializeProfiles(ensureDefaults = true): Promise<void> {
@@ -413,6 +420,11 @@ export class AgentProfileManager {
   }
 
   private async loadProfilesFromDirectory(agentsDir: string): Promise<void> {
+    // Drop stale load errors for this directory first: profiles that load again
+    // (or no longer exist) must not keep their error toast alive. Runs before
+    // the existence check so a vanished directory clears its errors too.
+    this.clearLoadErrorsUnder(agentsDir);
+
     const dirExists = await fs
       .access(agentsDir)
       .then(() => true)
@@ -468,6 +480,20 @@ export class AgentProfileManager {
       }
     } catch (err) {
       logger.error(`Failed to read agents directory ${agentsDir}: ${err}`);
+    }
+  }
+
+  /** True when filePath lies strictly inside dir (a sibling sharing a path prefix does not count). */
+  private isPathInsideDirectory(dir: string, filePath: string): boolean {
+    const relative = path.relative(dir, filePath);
+    return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+  }
+
+  private clearLoadErrorsUnder(agentsDir: string): void {
+    for (const filePath of this.profileLoadErrors.keys()) {
+      if (this.isPathInsideDirectory(agentsDir, filePath)) {
+        this.profileLoadErrors.delete(filePath);
+      }
     }
   }
 
@@ -545,9 +571,11 @@ export class AgentProfileManager {
       }
 
       logger.info(`Loaded agent profile: ${profile.name} with ${profile.ruleFiles.length} rule files`);
+      this.profileLoadErrors.delete(filePath);
       return profile;
     } catch (err) {
       logger.error(`Failed to parse agent profile file ${filePath}: ${err}`);
+      this.profileLoadErrors.set(filePath, err instanceof Error ? err.message : String(err));
       return null;
     }
   }
@@ -988,6 +1016,7 @@ export class AgentProfileManager {
 
     // Clear profiles
     this.profiles.clear();
+    this.profileLoadErrors.clear();
   }
 
   async settingsChanged(oldSettings: SettingsData, newSettings: SettingsData): Promise<void> {

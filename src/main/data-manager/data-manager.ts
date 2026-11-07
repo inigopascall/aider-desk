@@ -6,6 +6,14 @@ import logger from '@/logger';
 import { DB_FILE_PATH } from '@/constants';
 
 /**
+ * messages.timestamp stores UTC text in SQLite's CURRENT_TIMESTAMP format
+ * ('YYYY-MM-DD HH:MM:SS'). ISO strings ('…THH:MM:SS.sssZ') compare incorrectly
+ * against that as plain text — every row of the from-date sorts below the
+ * lower bound — so query bounds are converted to the stored format.
+ */
+const toSqliteUtcTimestamp = (date: Date): string => date.toISOString().slice(0, 19).replace('T', ' ');
+
+/**
  * Manages the application's database connection and structure.
  * This class is responsible for initializing the database, creating necessary tables,
  * and providing a method to close the connection.
@@ -195,7 +203,7 @@ export class DataManager {
       `;
 
       const stmt = this.db.prepare(sql);
-      const rows = stmt.all(from.toISOString(), to.toISOString());
+      const rows = stmt.all(toSqliteUtcTimestamp(from), toSqliteUtcTimestamp(to));
       return rows as unknown as UsageDataRow[];
     } catch (error) {
       logger.error('Failed to query usage data:', error);

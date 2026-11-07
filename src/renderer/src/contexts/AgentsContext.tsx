@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useOptimistic, startTransition, ReactNode, useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AgentProfile } from '@common/types';
 
 import { useApi } from '@/contexts/ApiContext';
+import { showErrorNotification } from '@/utils/notifications';
 
 export interface AgentsContextType {
   profiles: AgentProfile[];
@@ -28,9 +30,19 @@ export const AgentsProvider = ({ children }: AgentsProviderProps) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const api = useApi();
+  const { t } = useTranslation();
   // Incremented by every refresh request and every pushed update. A refresh
   // response is applied only if nothing newer has started or arrived since.
   const profilesSequenceRef = useRef(0);
+  // Keys (`filePath\nmessage`) of profile load errors already toasted. Rebuilt
+  // on every update so an error that disappears and returns toasts again.
+  const shownLoadErrorKeysRef = useRef<Set<string>>(new Set());
+  // Latest-ref for t: the listener reads the current translator at event time
+  // without the subscription depending on t's identity.
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const refreshProfiles = useCallback(async () => {
     const sequence = ++profilesSequenceRef.current;
@@ -136,6 +148,17 @@ export const AgentsProvider = ({ children }: AgentsProviderProps) => {
       profilesSequenceRef.current++;
       setProfiles(data.profiles);
       setLoading(false);
+
+      // Surface profile load errors as persistent toasts, once per distinct error
+      const currentKeys = new Set<string>();
+      for (const error of data.loadErrors ?? []) {
+        const key = `${error.filePath}\n${error.message}`;
+        currentKeys.add(key);
+        if (!shownLoadErrorKeysRef.current.has(key)) {
+          showErrorNotification(tRef.current('agentProfiles.loadError', { filePath: error.filePath, message: error.message }), false);
+        }
+      }
+      shownLoadErrorKeysRef.current = currentKeys;
     });
 
     return () => {

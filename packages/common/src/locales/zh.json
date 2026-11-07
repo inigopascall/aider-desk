@@ -1888,7 +1888,8 @@
     "tools": "工具",
     "model": "模型",
     "selectProfile": "选择...",
-    "useAsProjectDefault": "设为项目默认"
+    "useAsProjectDefault": "设为项目默认",
+    "loadError": "代理配置文件加载失败：{{filePath}}。在文件修复之前，将继续使用先前加载的版本。{{message}}"
   },
   "projectBar": {
     "editFormatTooltip": "这是用于编辑代码的格式。更改它可能会导致模型表现不如预期。",

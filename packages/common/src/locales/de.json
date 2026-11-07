@@ -1841,7 +1841,8 @@
     "tools": "Werkzeuge",
     "model": "Modell",
     "selectProfile": "Auswählen...",
-    "useAsProjectDefault": "Als Projektstandard verwenden"
+    "useAsProjectDefault": "Als Projektstandard verwenden",
+    "loadError": "Agent-Profil konnte nicht geladen werden: {{filePath}}. Die zuvor geladene Version bleibt in Verwendung, bis die Datei korrigiert wurde. {{message}}"
   },
   "projectBar": {
     "editFormatTooltip": "Dies ist das Format, das zum Bearbeiten von Code verwendet wird. Eine Änderung kann dazu führen, dass das Modell nicht wie erwartet funktioniert.",

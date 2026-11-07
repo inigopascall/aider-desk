@@ -362,6 +362,75 @@ describe('AgentProfileManager', () => {
     });
   });
 
+  describe('profile load errors', () => {
+    const brokenDirName = 'broken-profile';
+    const brokenConfigPath = path.join(globalAgentsDir, brokenDirName, 'config.json');
+    const invalidJson = '{ this is not json';
+
+    const lastSentLoadErrors = (): { filePath: string; message: string }[] => {
+      const calls = mockEventManager.sendAgentProfilesUpdated.mock.calls;
+      return calls[calls.length - 1][1];
+    };
+
+    // Loads a directory whose only profile has a broken config.json, keeping the
+    // previously loaded profile in place and recording the load error.
+    const primeBrokenProfile = async () => {
+      const mockProfile = createMockAgentProfile({ id: 'profile-1', name: 'Test Profile' });
+      (agentProfileManager as any).profiles.set('profile-1', {
+        dirName: brokenDirName,
+        order: 0,
+        agentProfile: mockProfile,
+      });
+
+      (fs.readdir as any).mockResolvedValue([{ name: brokenDirName, isDirectory: () => true }]);
+      (fs.stat as any).mockResolvedValue({});
+      (fs.readFile as any).mockResolvedValue(invalidJson);
+
+      await (agentProfileManager as any).reloadProfiles(globalAgentsDir);
+      expect(lastSentLoadErrors()).toHaveLength(1);
+    };
+
+    it('keeps the previously loaded profile and reports the error in the update payload', async () => {
+      await primeBrokenProfile();
+
+      expect(agentProfileManager.getAllProfiles().map((p) => p.id)).toEqual(['profile-1']);
+
+      let expectedMessage = '';
+      try {
+        JSON.parse(invalidJson);
+      } catch (err) {
+        expectedMessage = err instanceof Error ? err.message : String(err);
+      }
+      expect(lastSentLoadErrors()).toEqual([{ filePath: brokenConfigPath, message: expectedMessage }]);
+    });
+
+    it('clears the error when the file later loads successfully', async () => {
+      await primeBrokenProfile();
+
+      const fixedProfile = createMockAgentProfile({ id: 'profile-1', name: 'Fixed Profile' });
+      (fs.readFile as any).mockResolvedValue(JSON.stringify(fixedProfile));
+
+      await (agentProfileManager as any).reloadProfiles(globalAgentsDir);
+
+      expect(lastSentLoadErrors()).toEqual([]);
+      expect(agentProfileManager.getAllProfiles().map((p) => p.id)).toEqual(['profile-1']);
+    });
+
+    it('clears the error when the profile directory is gone on reload', async () => {
+      await primeBrokenProfile();
+
+      (fs.access as any).mockImplementation(async () => {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      });
+      (fs.readdir as any).mockResolvedValue([]);
+
+      await (agentProfileManager as any).reloadProfiles(globalAgentsDir);
+
+      expect(lastSentLoadErrors()).toEqual([]);
+      expect(agentProfileManager.getAllProfiles()).toHaveLength(0);
+    });
+  });
+
   describe('repository mapping profile migration', () => {
     it('migrates legacy includeRepoMap to includeRepoMappings', () => {
       const profile = (agentProfileManager as any).sanitizeAgentProfile(

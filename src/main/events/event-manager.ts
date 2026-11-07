@@ -29,6 +29,7 @@ import {
   ProjectSettings,
   AgentProfile,
   AgentProfilesUpdatedData,
+  AgentProfileLoadError,
   McpServersData,
   TaskGitStatus,
   TaskGitStatusUpdatedData,
@@ -501,9 +502,10 @@ export class EventManager {
   }
 
   // Agent profile events
-  sendAgentProfilesUpdated(profiles: AgentProfile[]): void {
+  sendAgentProfilesUpdated(profiles: AgentProfile[], loadErrors: AgentProfileLoadError[] = []): void {
     const data: AgentProfilesUpdatedData = {
       profiles,
+      loadErrors,
     };
     this.sendToWindows('agent-profiles-updated', data);
     this.broadcastToEventConnectors('agent-profiles-updated', data);

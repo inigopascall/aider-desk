@@ -1101,8 +1101,16 @@ export interface ProvidersUpdatedData {
   providers: ProviderProfile[];
 }
 
+/** A profile config.json that failed to load; the previously loaded profile (if any) stays in use. */
+export interface AgentProfileLoadError {
+  filePath: string;
+  message: string;
+}
+
 export interface AgentProfilesUpdatedData {
   profiles: AgentProfile[];
+  /** Current profile load errors; empty (or absent) when everything loads. */
+  loadErrors?: AgentProfileLoadError[];
 }
 
 export interface McpServersData {
