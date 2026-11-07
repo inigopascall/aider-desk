@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback, useMemo } from 'react';
+import { Fragment, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { toPng } from 'html-to-image';
@@ -7,6 +7,7 @@ import { MdBookmark, MdBookmarkBorder, MdCallSplit, MdDeleteForever, MdDeleteSwe
 import { FaEllipsisVertical } from 'react-icons/fa6';
 import { twMerge } from 'tailwind-merge';
 import { clsx } from 'clsx';
+import { extractProviderModel } from '@common/utils';
 
 import { IconButton } from '../common/IconButton';
 import { QuickChatButton } from '../quick-chat/QuickChatButton';
@@ -25,6 +26,30 @@ import { includeMessageProperty } from '@/components/message/utils';
 import { useMessagesTaskId } from '@/contexts/MessagesTaskContext';
 import { toggleBookmark, useIsBookmarked } from '@/stores/bookmarkStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useOptionalModelProviders } from '@/contexts/ModelProviderContext';
+
+const MESSAGE_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: 'short',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+const formatMessageTimestamp = (timestamp: number | undefined): { iso: string; formatted: string } | null => {
+  if (timestamp === undefined) {
+    return null;
+  }
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return {
+    iso: date.toISOString(),
+    formatted: MESSAGE_DATE_FORMATTER.format(date),
+  };
+};
 
 type MenuPosition = {
   top?: number;
@@ -67,6 +92,60 @@ export const MessageBar = ({
   const buttonRef = useRef<HTMLDivElement>(null);
   const disableCssStreamingAnimations = useSettingsStore((state) => state.settings?.disableCssStreamingAnimations ?? true);
   const taskId = useMessagesTaskId();
+  const modelProviders = useOptionalModelProviders();
+  const metadata = useMemo(() => {
+    const resolveModels = (reports: (UsageReportData | undefined)[]): string[] => {
+      const recordedModels = reports.flatMap((report) => (report?.model ? [report.model] : []));
+      return [...new Set(recordedModels)].map((model) => {
+        const [providerId, modelId] = extractProviderModel(model);
+        const profile = modelProviders?.providers.find((provider) => provider.id === providerId);
+        return profile?.name && modelId ? `${profile.name}/${modelId}` : model;
+      });
+    };
+
+    if (isGroupMessage(message)) {
+      // Sub-agent run: stamp the run's footer from its final response only, once the
+      // whole run has finished. Responses inside the run stay unstamped (see below).
+      if (message.group.finished !== true) {
+        return null;
+      }
+      const responses = message.children.filter(isResponseMessage);
+      const finalResponse = responses[responses.length - 1];
+      if (!finalResponse || finalResponse.finished !== true) {
+        return null;
+      }
+      return {
+        timestamp: formatMessageTimestamp(finalResponse.timestamp),
+        models: resolveModels([finalResponse.usageReport ?? usageReport]),
+      };
+    }
+
+    if (message.type !== 'user' && !isResponseMessage(message) && !isAssistantGroupMessage(message)) {
+      return null;
+    }
+    const assistantGroup = isAssistantGroupMessage(message) ? message : undefined;
+    const response = isResponseMessage(message) ? message : assistantGroup?.responseMessage;
+    // Inside a sub-agent run only the run's final response is stamped, on the group footer.
+    if (response?.promptContext?.group) {
+      return null;
+    }
+    // The timestamp is a placeholder while a message streams and is replaced by the
+    // authoritative value at completion, so only stamp fully finished messages.
+    const finalized =
+      message.type === 'user' ? true : response?.finished === true && (!assistantGroup || assistantGroup.toolMessages.every((tool) => tool.finished === true));
+    if (!finalized) {
+      return null;
+    }
+    const timestamp = formatMessageTimestamp(
+      response?.timestamp ?? assistantGroup?.toolMessages.find((tool) => tool.timestamp !== undefined)?.timestamp ?? message.timestamp,
+    );
+    const reports = assistantGroup
+      ? [assistantGroup.responseMessage.usageReport, ...assistantGroup.toolMessages.map((tool) => tool.usageReport)]
+      : response
+        ? [usageReport ?? response.usageReport]
+        : [];
+    return { timestamp, models: resolveModels(reports) };
+  }, [message, modelProviders, usageReport]);
   const bookmarkable = !isGroupMessage(message) && !message.promptContext?.group;
   const quickChatResponse = isResponseMessage(message) ? message : isAssistantGroupMessage(message) ? message.responseMessage : null;
   const bookmarkTaskId = bookmarkable ? taskId : undefined;
@@ -152,7 +231,25 @@ export const MessageBar = ({
 
   return (
     <div className={twMerge('mt-3 pt-3 h-[30px] flex items-center gap-3 border-t border-border-dark-light px-1 relative', className)}>
-      <div className="flex min-w-0 flex-1 items-center justify-start">
+      <div className="flex min-w-0 flex-1 items-center justify-start gap-2">
+        {metadata && (metadata.timestamp || metadata.models.length > 0) && (
+          <div data-testid="message-metadata" className="min-w-0 truncate text-3xs text-text-muted-light">
+            {metadata.timestamp && (
+              <time data-testid="message-timestamp" dateTime={metadata.timestamp.iso}>
+                {metadata.timestamp.formatted}
+              </time>
+            )}
+            {metadata.timestamp && metadata.models.length > 0 && ' · '}
+            {metadata.models.map((model, index) => (
+              <Fragment key={model}>
+                {index > 0 && ' · '}
+                <span data-testid="message-model" title={model} className="truncate">
+                  {model}
+                </span>
+              </Fragment>
+            ))}
+          </div>
+        )}
         {showActivityIndicator && disableCssStreamingAnimations && (
           <span className="flex items-center gap-0.5">
             <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center">

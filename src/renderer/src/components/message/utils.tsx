@@ -774,6 +774,9 @@ export const areMessagesEqual = (prevMessage: Message, nextMessage: Message): bo
   if (prevMessage.type !== nextMessage.type) {
     return false;
   }
+  if (prevMessage.timestamp !== nextMessage.timestamp) {
+    return false;
+  }
 
   // Check reasoning for ResponseMessage
   if (isResponseMessage(prevMessage) && isResponseMessage(nextMessage) && prevMessage.reasoning !== nextMessage.reasoning) {
