@@ -3,7 +3,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { DatabaseSync } from 'node:sqlite';
 
-import { generateText } from 'ai';
+import { APICallError, generateText } from 'ai';
 import {
   CompactionArchiveInfo,
   ContextMessage,
@@ -1314,7 +1314,14 @@ export class TaskNavigationManager {
           }
         } catch (error) {
           failure = error;
-          logger.warn('[TaskNavigation] Topic map generation failed', { baseDir, taskId, modelId, error: describeError(error) });
+          logger.warn('[TaskNavigation] Topic map generation failed', {
+            baseDir,
+            taskId,
+            modelId,
+            error: describeError(error),
+            // The provider's raw reply is the only evidence when it is not valid JSON
+            ...(APICallError.isInstance(error) && error.responseBody ? { statusCode: error.statusCode, responseBody: error.responseBody.slice(0, 500) } : {}),
+          });
         }
       }
     }
