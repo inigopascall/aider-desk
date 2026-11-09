@@ -66,6 +66,15 @@ describe('SearchIndex', () => {
     expect(index.keywordSearch(query('nothingmatches'), 10)).toEqual([]);
   });
 
+  it('finds the projects that hold a task id', () => {
+    index.replaceTask(info, rows);
+    index.updateTaskInfo({ ...info, baseDir: '/q' });
+    index.updateTaskInfo({ ...info, baseDir: '/r', taskId: 't2' });
+
+    expect(index.findTaskBaseDirs('t1').sort()).toEqual(['/p', '/q']);
+    expect(index.findTaskBaseDirs('missing')).toEqual([]);
+  });
+
   it('updates task metadata without touching messages and deletes tasks completely', () => {
     index.replaceTask(info, rows);
     index.updateTaskInfo({ ...info, name: 'Renamed task', topics: [] });

@@ -429,6 +429,35 @@ export class TaskNavigationManager {
     return { query: trimmed, results, status: this.getStatus() };
   }
 
+  /** The live task of an open project. Never opens a project. */
+  getOpenTask(baseDir: string, taskId: string): Task | undefined {
+    return this.findTask(baseDir, taskId);
+  }
+
+  /** Directories of the projects that hold a task with this id: the open projects, then the projects in the search index. */
+  async findTaskProjectDirs(taskId: string): Promise<string[]> {
+    const dirs = new Map<string, string>();
+    const add = (baseDir: string) => {
+      const key = normalizeBaseDir(baseDir);
+      if (!dirs.has(key)) {
+        dirs.set(key, baseDir);
+      }
+    };
+    for (const project of this.dependencies.projectManager.getProjects()) {
+      if ((await project.getTasks()).some((task) => task.id === taskId)) {
+        add(project.baseDir);
+      }
+    }
+    if (this.index.isOpen()) {
+      try {
+        this.index.findTaskBaseDirs(taskId).forEach(add);
+      } catch (error) {
+        logger.debug('[TaskNavigation] Task lookup in the search index failed', { taskId, error: describeError(error) });
+      }
+    }
+    return [...dirs.values()];
+  }
+
   getStatus(): SearchIndexStatus {
     const settings = this.getSettings();
     const counts = this.getCounts();

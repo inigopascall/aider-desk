@@ -390,6 +390,12 @@ export class SearchIndex {
     return row ? toTaskInfo(row) : undefined;
   }
 
+  /** Project directories of the indexed tasks with this id. */
+  findTaskBaseDirs(taskId: string): string[] {
+    const rows = this.database.prepare('SELECT base_dir AS baseDir FROM nav_tasks WHERE task_id = ?').all(taskId) as unknown as Array<{ baseDir: string }>;
+    return rows.map((row) => row.baseDir);
+  }
+
   getUserMessages(baseDir: string, taskId: string): Array<{ messageId: string; content: string; scrollTarget?: string }> {
     const rows = this.database
       .prepare(

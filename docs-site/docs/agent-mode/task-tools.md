@@ -58,13 +58,14 @@ Lists all tasks in the current project, providing an overview of available work.
 
 ### `tasks---get_task`
 
-Retrieves comprehensive details about a specific task by its ID.
+Retrieves comprehensive details about a specific task by its ID. The task can belong to any project, including one that is not open.
 
 **Parameters:**
 - `taskId` (string, required): The ID of the task to get information for
+- `projectDir` (string, optional): Absolute project directory of the task. When omitted, the task is looked up in the current project, then in the other projects
 
 **Returns:** Complete task object including:
-- id, parentId, name
+- id, parentId, name, and the task's project directory (`projectDir`)
 - Creation/update timestamps
 - Current state and archived status
 - Context files with read-only status
@@ -85,10 +86,11 @@ Retrieves comprehensive details about a specific task by its ID.
 
 ### `tasks---get_task_message`
 
-Retrieves a specific message from a task's conversation history.
+Retrieves a specific message from a task's conversation history. The task can belong to any project, including one that is not open.
 
 **Parameters:**
 - `taskId` (string, required): The ID of the task
+- `projectDir` (string, optional): Absolute project directory of the task. When omitted, the task is looked up in the current project, then in the other projects
 - `messageIndex` (number, required): Index of the message to retrieve (0-based)
 
 **Returns:** The message object with role (user/assistant) and content
@@ -191,19 +193,23 @@ Runs a prompt on an existing task. Use this to send additional instructions to a
 
 ### `tasks---search_task`
 
-Searches within a specific task using semantic search to find relevant information.
+Searches task conversations: across every task in every project, or within one task.
 
 **Parameters:**
-- `taskId` (string, required): The ID of the task to search within
-- `query` (string, required): Search query using Elasticsearch syntax with 2-5 descriptive words
+- `query` (string, required): Without `taskId`, plain words or a "quoted phrase". With `taskId`, Elasticsearch syntax; use + for important terms
+- `taskId` (string, optional): The ID of one task to search within. Omit it to search every task in every project
+- `projectDir` (string, optional): Only with `taskId`. Absolute project directory of the task; when omitted, the task is looked up in the current project, then in the other projects
+- `limit` (number, optional): Only without `taskId`. Maximum number of tasks to return (default: 10)
 - `maxTokens` (number, optional): Maximum tokens to return (default: 10000)
 
-**Returns:** Relevant search results from the task's conversation history and context files
+**Returns:**
+- Without `taskId`: the best-matching tasks, each with its task key, name, state, last update, task ID, project directory and matching snippets. This uses the task search index (Settings → Tasks → Task Navigation): keyword matching on user and assistant messages, plus concept matching on task titles, topics and prompts. Tool output is not indexed. When the index is turned off or still being built, the result says so.
+- With `taskId`: keyword matches from that task's full conversation history, including tool results
 
 **Search Strategy:**
-- Use natural language queries describing what you're looking for
+- Search without `taskId` to find which task holds the information, then read it with `get_task` and `get_task_message`, passing the `taskId` and `projectDir` from the result
+- Search with `taskId` to find a passage, including tool output, inside a task you already know
 - Include key concepts and context in your query
-- Use + for important terms to boost their relevance
 
 **Effective Query Examples:**
 - "LLM provider integration patterns"
@@ -212,12 +218,13 @@ Searches within a specific task using semantic search to find relevant informati
 - "user interface component structure"
 
 **Use Cases:**
+- Finding earlier work on a subject in any project
 - Finding relevant information, discussions, or code snippets within a task
 - Understanding previous decisions or implementation approaches
-- Locating specific features or explanations from task history
 - Gathering context from related work
 
 **Example:**
+> "Search all tasks for how the database connection pooling was configured"
 > "Search within task abc-123 for information about database connection handling"
 
 ---

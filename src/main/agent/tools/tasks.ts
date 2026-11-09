@@ -37,8 +37,20 @@ import logger from '@/logger';
 import { isAbortError } from '@/utils/errors';
 import { deriveDirName } from '@/utils';
 import { Task } from '@/task';
+import {
+  getLocatedSubtaskIds,
+  getLocatedTaskContextFiles,
+  getLocatedTaskData,
+  getLocatedTaskMessages,
+  limitToTokens,
+  locateTask,
+  searchAllTasks,
+} from '@/task-navigation/agent-task-search';
 
 const taskDateSchema = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Must be a valid date or ISO 8601 timestamp');
+
+const PROJECT_DIR_DESCRIPTION =
+  'Absolute project directory of the task. Optional: when omitted, the task is looked up in the current project, then in every other project.';
 
 const stripProviderOptions = (content: ContextMessage['content']): ContextMessage['content'] =>
   typeof content === 'string'
@@ -203,10 +215,19 @@ export const createTasksToolset = (settings: SettingsData, task: Task, profile: 
     description: TASKS_TOOL_DESCRIPTIONS[TASKS_TOOL_GET_TASK],
     inputSchema: z.object({
       taskId: z.string().describe('The ID of the task to get information for'),
+      projectDir: z.string().optional().describe(PROJECT_DIR_DESCRIPTION),
     }),
     execute: async (input, { toolCallId }) => {
-      const { taskId } = input;
-      task.addToolMessage(toolCallId, TASKS_TOOL_GROUP_NAME, TASKS_TOOL_GET_TASK, { taskId }, undefined, undefined, promptContext);
+      const { taskId, projectDir } = input;
+      task.addToolMessage(
+        toolCallId,
+        TASKS_TOOL_GROUP_NAME,
+        TASKS_TOOL_GET_TASK,
+        { taskId, ...(projectDir ? { projectDir } : {}) },
+        undefined,
+        undefined,
+        promptContext,
+      );
 
       const toolName = `${TASKS_TOOL_GROUP_NAME}${TOOL_GROUP_NAME_SEPARATOR}${TASKS_TOOL_GET_TASK}`;
       const questionKey = toolName;
@@ -219,36 +240,35 @@ export const createTasksToolset = (settings: SettingsData, task: Task, profile: 
       }
 
       try {
-        const targetTask = task.getProject().getTask(taskId);
-
-        if (!targetTask) {
-          return `Task with ID ${taskId} not found`;
+        const lookup = await locateTask(task, taskId, projectDir);
+        if ('error' in lookup) {
+          return lookup.error;
         }
 
-        const contextMessages = await targetTask.getContextMessages();
-        const contextFiles = await targetTask.getContextFiles();
-
-        // Find subtasks of this task
-        const allTasks = await task.getProject().getTasks();
-        const subtaskIds = allTasks.filter((t) => t.parentId === taskId).map((t) => t.id);
+        const located = lookup.found;
+        const taskData = getLocatedTaskData(located);
+        const contextMessages = await getLocatedTaskMessages(located);
+        const contextFiles = await getLocatedTaskContextFiles(located);
+        const subtaskIds = await getLocatedSubtaskIds(located);
 
         return {
-          id: targetTask.task.id,
-          parentId: targetTask.task.parentId,
-          name: targetTask.task.name,
-          createdAt: targetTask.task.createdAt,
-          updatedAt: targetTask.task.updatedAt,
+          id: taskData.id,
+          projectDir: located.baseDir,
+          parentId: taskData.parentId,
+          name: taskData.name,
+          createdAt: taskData.createdAt,
+          updatedAt: taskData.updatedAt,
           contextFiles: contextFiles.map((f) => ({
             path: f.path,
             readOnly: f.readOnly,
           })),
           contextMessagesCount: contextMessages.length,
-          agentProfileId: targetTask.task.agentProfileId,
-          provider: targetTask.task.provider,
-          model: targetTask.task.model,
-          mode: targetTask.task.currentMode,
-          archived: targetTask.task.archived,
-          state: targetTask.task.state,
+          agentProfileId: taskData.agentProfileId,
+          provider: taskData.provider,
+          model: taskData.model,
+          mode: taskData.currentMode,
+          archived: taskData.archived,
+          state: taskData.state,
           ...(subtaskIds.length > 0 && { subtaskIds }),
         };
       } catch (error) {
@@ -262,6 +282,7 @@ export const createTasksToolset = (settings: SettingsData, task: Task, profile: 
     description: TASKS_TOOL_DESCRIPTIONS[TASKS_TOOL_GET_TASK_MESSAGE],
     inputSchema: z.object({
       taskId: z.string().describe('The ID of the task'),
+      projectDir: z.string().optional().describe(PROJECT_DIR_DESCRIPTION),
       messageIndex: z
         .number()
         .describe(
@@ -269,8 +290,16 @@ export const createTasksToolset = (settings: SettingsData, task: Task, profile: 
         ),
     }),
     execute: async (input, { toolCallId }) => {
-      const { taskId, messageIndex } = input;
-      task.addToolMessage(toolCallId, TASKS_TOOL_GROUP_NAME, TASKS_TOOL_GET_TASK_MESSAGE, { taskId, messageIndex }, undefined, undefined, promptContext);
+      const { taskId, projectDir, messageIndex } = input;
+      task.addToolMessage(
+        toolCallId,
+        TASKS_TOOL_GROUP_NAME,
+        TASKS_TOOL_GET_TASK_MESSAGE,
+        { taskId, messageIndex, ...(projectDir ? { projectDir } : {}) },
+        undefined,
+        undefined,
+        promptContext,
+      );
 
       const toolName = `${TASKS_TOOL_GROUP_NAME}${TOOL_GROUP_NAME_SEPARATOR}${TASKS_TOOL_GET_TASK_MESSAGE}`;
       const questionKey = toolName;
@@ -283,13 +312,12 @@ export const createTasksToolset = (settings: SettingsData, task: Task, profile: 
       }
 
       try {
-        const targetTask = task.getProject().getTask(taskId);
-
-        if (!targetTask) {
-          return `Task with ID ${taskId} not found`;
+        const lookup = await locateTask(task, taskId, projectDir);
+        if ('error' in lookup) {
+          return lookup.error;
         }
 
-        const contextMessages = await targetTask.getContextMessages();
+        const contextMessages = await getLocatedTaskMessages(lookup.found);
 
         // Handle negative indexing
         let actualIndex = messageIndex;
@@ -603,18 +631,28 @@ export const createTasksToolset = (settings: SettingsData, task: Task, profile: 
   const searchTaskTool = tool({
     description: TASKS_TOOL_DESCRIPTIONS[TASKS_TOOL_SEARCH_TASK],
     inputSchema: z.object({
-      taskId: z.string().describe('The ID of the task to search within'),
-      query: z.string().describe('Search query with Elasticsearch syntax. Use + for important terms.'),
+      taskId: z.string().optional().describe('The ID of one task to search within. Omit it to search the conversations of every task in every project.'),
+      projectDir: z.string().optional().describe(`Only with taskId. ${PROJECT_DIR_DESCRIPTION}`),
+      query: z.string().describe('With taskId: Elasticsearch syntax; use + for important terms. Without taskId: plain words or a "quoted phrase".'),
+      limit: z.coerce.number().int().min(1).max(50).optional().describe('Only without taskId: the maximum number of tasks to return. Default: 10'),
       maxTokens: z.coerce.number().optional().default(10000).describe('Maximum number of tokens to return in the search results. Default: 10000'),
     }),
     execute: async (input, { toolCallId }) => {
-      const { taskId, query, maxTokens } = input;
-      task.addToolMessage(toolCallId, TASKS_TOOL_GROUP_NAME, TASKS_TOOL_SEARCH_TASK, { taskId, query, maxTokens }, undefined, undefined, promptContext);
+      const { taskId, projectDir, query, limit, maxTokens } = input;
+      task.addToolMessage(
+        toolCallId,
+        TASKS_TOOL_GROUP_NAME,
+        TASKS_TOOL_SEARCH_TASK,
+        { taskId, query, maxTokens, ...(projectDir ? { projectDir } : {}), ...(limit !== undefined ? { limit } : {}) },
+        undefined,
+        undefined,
+        promptContext,
+      );
 
       const toolName = `${TASKS_TOOL_GROUP_NAME}${TOOL_GROUP_NAME_SEPARATOR}${TASKS_TOOL_SEARCH_TASK}`;
       const questionKey = toolName;
-      const questionText = `Approve searching in task ${taskId}?`;
-      const questionSubject = `Query: ${query}\nTask ID: ${taskId}`;
+      const questionText = taskId ? `Approve searching in task ${taskId}?` : 'Approve searching the tasks of all projects?';
+      const questionSubject = taskId ? `Query: ${query}\nTask ID: ${taskId}${projectDir ? `\nProject: ${projectDir}` : ''}` : `Query: ${query}`;
 
       const [isApproved, userInput] = await approvalManager.handleToolApproval(toolName, input, questionKey, questionText, questionSubject);
 
@@ -623,13 +661,18 @@ export const createTasksToolset = (settings: SettingsData, task: Task, profile: 
       }
 
       try {
-        const targetTask = task.getProject().getTask(taskId);
+        const effectiveMaxTokens = maxTokens || 10000;
 
-        if (!targetTask) {
-          return `Task with ID ${taskId} not found`;
+        if (!taskId) {
+          return limitToTokens(await searchAllTasks(query, limit, settings), effectiveMaxTokens);
         }
 
-        const contextFilePath = path.join(targetTask.project.baseDir, AIDER_DESK_TASKS_DIR, taskId, 'context.json');
+        const lookup = await locateTask(task, taskId, projectDir);
+        if ('error' in lookup) {
+          return lookup.error;
+        }
+
+        const contextFilePath = path.join(lookup.found.baseDir, AIDER_DESK_TASKS_DIR, taskId, 'context.json');
 
         const exists = await fileExists(contextFilePath);
         if (!exists) {
@@ -640,8 +683,6 @@ export const createTasksToolset = (settings: SettingsData, task: Task, profile: 
           query,
           maxTokens,
         });
-
-        const effectiveMaxTokens = maxTokens || 10000;
 
         const results = await search({
           query,

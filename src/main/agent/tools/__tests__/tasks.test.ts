@@ -3,9 +3,16 @@
  */
 
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const navigation = vi.hoisted(() => ({ manager: null as any }));
+
+vi.mock('@/task-navigation/instance', () => ({
+  getTaskNavigationManager: () => navigation.manager,
+}));
 
 describe('Tasks Tools - search_task', () => {
   let createTasksToolset: any;
@@ -23,6 +30,7 @@ describe('Tasks Tools - search_task', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    navigation.manager = null;
 
     mockProject = {
       getTask: vi.fn(),
@@ -361,17 +369,12 @@ describe('Tasks Tools - search_task', () => {
       expect(() => searchTool.inputSchema.parse(invalidInput)).toThrow();
     });
 
-    it('should require taskId field', () => {
+    it('should accept a query without taskId, to search every project', () => {
       const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
       const searchTaskToolKey = `${TASKS_TOOL_GROUP_NAME}${TOOL_GROUP_NAME_SEPARATOR}${TASKS_TOOL_SEARCH_TASK}`;
       const searchTool = tools[searchTaskToolKey];
 
-      const invalidInput = {
-        query: 'search query',
-        maxTokens: 10000,
-      };
-
-      expect(() => searchTool.inputSchema.parse(invalidInput)).toThrow();
+      expect(() => searchTool.inputSchema.parse({ query: 'search query', maxTokens: 10000 })).not.toThrow();
     });
 
     it('should require query field', () => {
@@ -691,7 +694,10 @@ describe('Tasks Tools - search_task', () => {
       mockProject.getTask.mockReturnValue(taskInstance);
 
       const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
-      await tools[createTaskToolKey].execute({ prompt: 'Create a task', name: 'New task', asSubtask: true, reasoning: 'medium' }, { toolCallId: 'tool-call-123' });
+      await tools[createTaskToolKey].execute(
+        { prompt: 'Create a task', name: 'New task', asSubtask: true, reasoning: 'medium' },
+        { toolCallId: 'tool-call-123' },
+      );
 
       expect(mockProject.createNewTask).toHaveBeenCalledWith(expect.objectContaining({ reasoningOverride: 'medium' }));
       expect(taskInstance.saveTask).toHaveBeenCalledWith(expect.objectContaining({ reasoningOverride: 'medium' }));
@@ -844,6 +850,177 @@ describe('Tasks Tools - search_task', () => {
       const result = await searchTool.execute({ taskId: 'task-123', query: 'test' }, { toolCallId: 'call-1' });
 
       expect(result).toBe('Task search denied by user. Reason: I do not want to search');
+    });
+  });
+
+  describe('tasks in other projects', () => {
+    const toolKey = (name: string) => `${TASKS_TOOL_GROUP_NAME}${TOOL_GROUP_NAME_SEPARATOR}${name}`;
+    const otherTaskId = 'abc12345';
+    let otherProjectDir: string;
+
+    const writeTask = async (taskId: string, settings: Record<string, unknown>, context?: Record<string, unknown>) => {
+      const taskDir = `${otherProjectDir}/${AIDER_DESK_TASKS_DIR}/${taskId}`;
+      await fs.mkdir(taskDir, { recursive: true });
+      await fs.writeFile(`${taskDir}/settings.json`, JSON.stringify(settings));
+      if (context) {
+        await fs.writeFile(`${taskDir}/context.json`, JSON.stringify(context));
+      }
+    };
+
+    const indexStatus = (state: string) => ({
+      state,
+      tasksIndexed: 1,
+      tasksTotal: 1,
+      messagesIndexed: 2,
+      vectorsIndexed: 1,
+      conceptSearchAvailable: true,
+      embedding: false,
+    });
+
+    beforeEach(async () => {
+      const { ApprovalManager } = await import('../approval-manager');
+      vi.spyOn(ApprovalManager.prototype, 'handleToolApproval').mockResolvedValue([true, undefined] as never);
+
+      mockProject.baseDir = '/current/project';
+      mockProject.getTask.mockReturnValue(null);
+
+      otherProjectDir = await fs.mkdtemp(`${os.tmpdir()}/tasks-tool-`);
+      await writeTask(
+        otherTaskId,
+        { name: 'Other task', state: 'DONE', createdAt: '2026-11-01T00:00:00Z' },
+        {
+          version: 2,
+          contextMessages: [
+            { id: 'u1', role: 'user', content: 'first prompt' },
+            { id: 'a1', role: 'assistant', content: 'the answer' },
+          ],
+          contextFiles: [
+            { path: 'src/kept.ts', readOnly: false },
+            { path: 'src/disabled.ts', readOnly: true, disabled: true },
+          ],
+        },
+      );
+      await writeTask('child001', { name: 'Child task', parentId: otherTaskId });
+
+      navigation.manager = {
+        search: vi.fn(),
+        getOpenTask: vi.fn().mockReturnValue(undefined),
+        findTaskProjectDirs: vi.fn().mockResolvedValue([otherProjectDir]),
+      };
+    });
+
+    afterEach(async () => {
+      await fs.rm(otherProjectDir, { recursive: true, force: true });
+    });
+
+    it('reads a message of a task in a project that is not open', async () => {
+      const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
+
+      const result = await tools[toolKey('get_task_message')].execute({ taskId: otherTaskId, messageIndex: -1 }, { toolCallId: 'call-1' });
+
+      expect(result).toMatchObject({ index: 1, role: 'assistant', content: 'the answer' });
+      expect(navigation.manager.findTaskProjectDirs).toHaveBeenCalledWith(otherTaskId);
+    });
+
+    it('describes a task in another project, with its enabled context files and sub-tasks', async () => {
+      const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
+
+      const result = await tools[toolKey('get_task')].execute({ taskId: otherTaskId, projectDir: otherProjectDir }, { toolCallId: 'call-1' });
+
+      expect(result).toMatchObject({
+        id: otherTaskId,
+        projectDir: otherProjectDir,
+        name: 'Other task',
+        state: 'DONE',
+        contextMessagesCount: 2,
+        contextFiles: [{ path: 'src/kept.ts', readOnly: false }],
+        subtaskIds: ['child001'],
+      });
+      expect(navigation.manager.findTaskProjectDirs).not.toHaveBeenCalled();
+    });
+
+    it('refuses a relative projectDir', async () => {
+      const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
+
+      const result = await tools[toolKey('get_task')].execute({ taskId: otherTaskId, projectDir: 'relative/dir' }, { toolCallId: 'call-1' });
+
+      expect(result).toContain('absolute path');
+    });
+
+    it('asks for projectDir when the task id exists in several projects', async () => {
+      navigation.manager.findTaskProjectDirs.mockResolvedValue([otherProjectDir, '/third/project']);
+      const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
+
+      const result = await tools[toolKey('get_task')].execute({ taskId: otherTaskId }, { toolCallId: 'call-1' });
+
+      expect(result).toContain('Pass one of them as projectDir');
+    });
+
+    it('reports a task that is in no project', async () => {
+      navigation.manager.findTaskProjectDirs.mockResolvedValue([]);
+      const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
+
+      const result = await tools[toolKey('get_task')].execute({ taskId: 'missing01' }, { toolCallId: 'call-1' });
+
+      expect(result).toContain('Task with ID missing01 not found');
+    });
+
+    it('searches one task of another project at its own context file', async () => {
+      vi.spyOn(fs, 'access').mockResolvedValue(undefined as never);
+      const probe = await import('@/utils/probe');
+      const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
+
+      await tools[toolKey(TASKS_TOOL_SEARCH_TASK)].execute({ taskId: otherTaskId, query: 'answer' }, { toolCallId: 'call-1' });
+
+      expect(probe.search).toHaveBeenCalledWith(expect.objectContaining({ path: `${otherProjectDir}/${AIDER_DESK_TASKS_DIR}/${otherTaskId}/context.json` }));
+    });
+
+    it('searches every project through the task search index when taskId is omitted', async () => {
+      navigation.manager.search.mockResolvedValue({
+        query: 'mysql',
+        results: [
+          {
+            baseDir: '/other/project',
+            taskId: otherTaskId,
+            name: 'Database work',
+            taskNumber: 7,
+            state: 'DONE',
+            updatedAt: '2026-11-01T00:00:00Z',
+            score: 1,
+            matchedBy: ['keyword'],
+            hits: [{ messageId: 'm1', role: 'user', snippet: 'speed up \u0002mysql\u0003 joins', matchedBy: 'keyword' }],
+            topics: [],
+          },
+        ],
+        status: indexStatus('idle'),
+      });
+      const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
+
+      const result = await tools[toolKey(TASKS_TOOL_SEARCH_TASK)].execute({ query: 'mysql' }, { toolCallId: 'call-1' });
+
+      expect(navigation.manager.search).toHaveBeenCalledWith('mysql', 10);
+      expect(result).toContain('PRO-007 "Database work"');
+      expect(result).toContain(`taskId: ${otherTaskId}`);
+      expect(result).toContain('projectDir: /other/project');
+      expect(result).toContain('[user] speed up **mysql** joins');
+    });
+
+    it('says so when the task search index is turned off', async () => {
+      navigation.manager.search.mockResolvedValue({ query: 'mysql', results: [], status: indexStatus('disabled') });
+      const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
+
+      const result = await tools[toolKey(TASKS_TOOL_SEARCH_TASK)].execute({ query: 'mysql' }, { toolCallId: 'call-1' });
+
+      expect(result).toContain('turned off');
+    });
+
+    it('says so when task navigation is not initialised', async () => {
+      navigation.manager = null;
+      const tools = createTasksToolset(mockSettings, mockTask, mockProfile, mockPromptContext);
+
+      const result = await tools[toolKey(TASKS_TOOL_SEARCH_TASK)].execute({ query: 'mysql' }, { toolCallId: 'call-1' });
+
+      expect(result).toContain('not available');
     });
   });
 });
