@@ -733,6 +733,7 @@
       "cyclePrevProject": "Zum vorherigen Projekt wechseln",
       "switchProject": "Zu Projekt {{number}} wechseln",
       "switchTask": "Zu Aufgabe {{number}} wechseln",
+      "toggleLastTask": "Zur letzten Aufgabe wechseln",
       "focusPrompt": "Prompt fokussieren",
       "newTask": "Neue Aufgabe",
       "closeTask": "Aufgabe schließen",

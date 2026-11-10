@@ -684,6 +684,8 @@ export class Project {
       // so both tasks sharing the same worktree are clearly related
       ...(hasWorktree ? { parentId: this.resolveParentId(taskId) } : {}),
       state: sourceTask.task.state === DefaultTaskState.InProgress ? DefaultTaskState.Todo : sourceTask.task.state,
+      // A duplicate starts without its source's selection history
+      lastSelectedAt: undefined,
     });
     await newTask.init();
     await newTask.duplicateFrom(sourceTask);
@@ -702,6 +704,8 @@ export class Project {
       ...sourceTask.task,
       parentId: this.resolveParentId(sourceTask.task.id),
       state: sourceTask.task.state === DefaultTaskState.InProgress ? DefaultTaskState.Todo : sourceTask.task.state,
+      // A fork starts without its source's selection history
+      lastSelectedAt: undefined,
     });
     await newTask.init();
     await newTask.forkFrom(sourceTask, messageId);

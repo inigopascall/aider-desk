@@ -1094,6 +1094,16 @@ export class EventsHandler {
     return task.updateTask(updates);
   }
 
+  /** Records a task as selected in the UI; does not touch updatedAt. */
+  async markTaskSelected(baseDir: string, taskId: string): Promise<TaskData | undefined> {
+    const project = this.projectManager.getProject(baseDir);
+    const task = project.getTask(taskId);
+    if (!task) {
+      return undefined;
+    }
+    return task.markTaskSelected();
+  }
+
   async getEffectiveModelSettings(baseDir: string, taskId: string): Promise<EffectiveModelSettings | null> {
     const task = this.projectManager.getProject(baseDir).getTask(taskId);
     return task ? task.getEffectiveModelSettings() : null;

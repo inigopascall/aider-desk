@@ -211,6 +211,11 @@ const UpdateTaskSchema = z.object({
   updates: TaskDataSchema.partial(),
 });
 
+const MarkTaskSelectedSchema = z.object({
+  projectDir: z.string().min(1, 'Project directory is required'),
+  taskId: z.string().min(1, 'Task id is required'),
+});
+
 const GetEffectiveModelSettingsSchema = z.object({
   projectDir: z.string().min(1, 'Project directory is required'),
   taskId: z.string().min(1, 'Task id is required'),
@@ -797,6 +802,21 @@ export class ProjectApi extends BaseApi {
       }),
     );
 
+    // Record the task as selected (quick switcher / previous-task toggle); does not change updatedAt
+    router.post(
+      '/project/tasks/mark-selected',
+      this.handleRequest(async (req, res) => {
+        const parsed = this.validateRequest(MarkTaskSelectedSchema, req.body, res);
+        if (!parsed) {
+          return;
+        }
+
+        const { projectDir, taskId } = parsed;
+        const task = await this.eventsHandler.markTaskSelected(projectDir, taskId);
+        res.status(200).json(task ?? null);
+      }),
+    );
+
     // Effective reasoning and temperature for the task's main agent
     router.post(
       '/project/tasks/effective-model-settings',
@@ -831,7 +851,9 @@ export class ProjectApi extends BaseApi {
       '/project/tasks/workflow-logs',
       this.handleRequest(async (req, res) => {
         const parsed = this.validateRequest(LoadTaskSchema, req.body, res);
-        if (!parsed) return;
+        if (!parsed) {
+          return;
+        }
         const { projectDir, id } = parsed;
         res.status(200).json(await this.eventsHandler.loadWorkflowLogs(projectDir, id));
       }),

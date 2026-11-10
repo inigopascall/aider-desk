@@ -49,6 +49,8 @@ type TaskNavigationStore = {
   /** View key of the task that hosts the topic map: the active task of the active project. */
   topicMapHost: string | null;
   topicMapViews: Record<string, TopicMapViewState>;
+  /** `baseDir:taskId` of the task visible in the active project, or null. Published by ProjectView; the quick switcher hides it. */
+  activeTaskKey: string | null;
   pendingActivation: TaskActivationRequest | null;
   pendingScroll: MessageScrollRequest | null;
   /** Topic compactions in flight, keyed by the first message id of their stretch. Not persisted. */
@@ -67,6 +69,7 @@ type TaskNavigationStore = {
   setTopicMapHost: (viewKey: string) => void;
   releaseTopicMapHost: (viewKey: string) => void;
   setTopicMapView: (viewKey: string, view: TopicMapViewState) => void;
+  setActiveTaskKey: (key: string | null) => void;
   requestTaskActivation: (baseDir: string, taskId: string, messageId?: string) => void;
   completeTaskActivation: (nonce: number) => void;
   completeMessageScroll: (nonce: number) => void;
@@ -147,6 +150,7 @@ export const useTaskNavigationStore = createWithEqualityFn<TaskNavigationStore>(
     topicMapOpen: false,
     topicMapHost: null,
     topicMapViews: loadTopicMapViews(),
+    activeTaskKey: null,
     pendingActivation: null,
     pendingScroll: null,
     pendingCompactions: {},
@@ -196,6 +200,7 @@ export const useTaskNavigationStore = createWithEqualityFn<TaskNavigationStore>(
         set({ topicMapHost: null, topicMapOpen: false });
       }
     },
+    setActiveTaskKey: (key) => set({ activeTaskKey: key }),
     setTopicMapView: (viewKey, view) => {
       const views = { ...get().topicMapViews };
       delete views[viewKey];

@@ -5,7 +5,7 @@ import { clsx } from 'clsx';
 
 import { useTaskNavigationSettings } from './hooks';
 import { TaskSummaryPreview } from './TaskSummaryPreview';
-import { GENERATING_TASK_NAME, formatRelativeTime, getProjectName, getTaskActivity, getTaskTimestamp, tokenize } from './utils';
+import { compositeTaskKey, GENERATING_TASK_NAME, formatRelativeTime, getProjectName, getTaskActivity, getTaskTimestamp, tokenize } from './utils';
 
 import { TaskStateChip } from '@/components/common/TaskStateChip';
 import { Toggle } from '@/components/common/Toggle';
@@ -42,6 +42,7 @@ const QuickSwitcherContent = () => {
   const closeQuickSwitcher = useTaskNavigationStore((state) => state.closeQuickSwitcher);
   const openGlobalSearch = useTaskNavigationStore((state) => state.openGlobalSearch);
   const requestTaskActivation = useTaskNavigationStore((state) => state.requestTaskActivation);
+  const activeTaskKey = useTaskNavigationStore((state) => state.activeTaskKey);
   const [filter, setFilter] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
@@ -78,7 +79,9 @@ const QuickSwitcherContent = () => {
   }, [projectTasksMap, settings]);
 
   const visibleEntries = useMemo(() => {
-    const eligibleEntries = entries.filter((entry) => !hideDone || entry.task.state !== DefaultTaskState.Done);
+    const eligibleEntries = entries.filter(
+      (entry) => (!hideDone || entry.task.state !== DefaultTaskState.Done) && compositeTaskKey(entry.task.baseDir, entry.task.id) !== activeTaskKey,
+    );
     const tokens = tokenize(filter);
     if (tokens.length === 0) {
       return eligibleEntries.filter((entry) => !entry.task.archived).slice(0, settings.quickSwitcherCount);
@@ -93,7 +96,7 @@ const QuickSwitcherContent = () => {
       .sort((first, second) => second.score - first.score || first.order - second.order)
       .slice(0, MAX_FILTERED_RESULTS)
       .map(({ entry }) => entry);
-  }, [entries, filter, hideDone, settings.quickSwitcherCount]);
+  }, [activeTaskKey, entries, filter, hideDone, settings.quickSwitcherCount]);
 
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${selectedIndex}"]`)?.scrollIntoView({ block: 'nearest' });

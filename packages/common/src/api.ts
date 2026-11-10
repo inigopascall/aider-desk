@@ -253,6 +253,7 @@ export interface ApplicationAPI {
 
   createNewTask: (baseDir: string, params?: CreateTaskParams) => Promise<TaskData>;
   updateTask: (baseDir: string, id: string, updates: Partial<TaskData>) => Promise<boolean>;
+  markTaskSelected: (baseDir: string, taskId: string) => Promise<boolean>;
   getEffectiveModelSettings: (baseDir: string, taskId: string) => Promise<EffectiveModelSettings | null>;
   deleteTask: (baseDir: string, id: string) => Promise<boolean>;
   duplicateTask: (baseDir: string, taskId: string) => Promise<TaskData>;

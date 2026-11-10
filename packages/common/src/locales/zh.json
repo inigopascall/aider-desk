@@ -779,6 +779,7 @@
       "cyclePrevProject": "切换到上一个项目",
       "switchProject": "切换到项目 {{number}}",
       "switchTask": "切换到任务 {{number}}",
+      "toggleLastTask": "切换到上一个任务",
       "focusPrompt": "聚焦提示框",
       "newTask": "新建任务",
       "closeTask": "关闭任务",

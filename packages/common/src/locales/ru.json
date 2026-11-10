@@ -766,6 +766,7 @@
       "cyclePrevProject": "Предыдущий проект",
       "switchProject": "Переключиться на проект {{number}}",
       "switchTask": "Переключиться на задачу {{number}}",
+      "toggleLastTask": "Переключиться на последнюю задачу",
       "focusPrompt": "Фокус на запрос",
       "newTask": "Новая задача",
       "closeTask": "Закрыть задачу",

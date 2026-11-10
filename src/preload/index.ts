@@ -136,8 +136,7 @@ const api: ApplicationAPI = {
   },
   cancelCloneProject: () => ipcRenderer.invoke('cancel-clone-project'),
   dropFile: (baseDir, taskId, path) => ipcRenderer.send('drop-file', baseDir, taskId, path),
-  setContextFilesDisabled: (baseDir, taskId, filePaths, disabled) =>
-    ipcRenderer.invoke('set-context-files-disabled', baseDir, taskId, filePaths, disabled),
+  setContextFilesDisabled: (baseDir, taskId, filePaths, disabled) => ipcRenderer.invoke('set-context-files-disabled', baseDir, taskId, filePaths, disabled),
   setTaskFileSelection: (baseDir, taskId, section, paths, selected) => ipcRenderer.invoke('set-task-file-selection', baseDir, taskId, section, paths, selected),
   getTaskContextManifest: (baseDir, taskId) => ipcRenderer.invoke('get-task-context-manifest', baseDir, taskId),
   runCommand: (baseDir, taskId, command) => ipcRenderer.send('run-command', baseDir, taskId, command),
@@ -158,7 +157,8 @@ const api: ApplicationAPI = {
   loadMcpServerTools: (serverName, config?: McpServerConfig, projectDir?: string) =>
     ipcRenderer.invoke('load-mcp-server-tools', serverName, config, projectDir),
   reloadMcpServers: (projectDir?: string, force = false) => ipcRenderer.invoke('reload-mcp-servers', projectDir, force),
-  reloadMcpServer: (serverName: string, config: McpServerConfig, projectDir?: string) => ipcRenderer.invoke('reload-mcp-server', serverName, config, projectDir),
+  reloadMcpServer: (serverName: string, config: McpServerConfig, projectDir?: string) =>
+    ipcRenderer.invoke('reload-mcp-server', serverName, config, projectDir),
   getMcpOAuthStatus: (serverName: string, config?: McpServerConfig, projectDir?: string) =>
     ipcRenderer.invoke('get-mcp-oauth-status', serverName, config, projectDir),
   startMcpOAuth: (serverName: string, config?: McpServerConfig, projectDir?: string) => ipcRenderer.invoke('start-mcp-oauth', serverName, config, projectDir),
@@ -226,6 +226,7 @@ const api: ApplicationAPI = {
 
   createNewTask: (baseDir, params?: CreateTaskParams) => ipcRenderer.invoke('create-new-task', baseDir, params),
   updateTask: (baseDir, id, updates) => ipcRenderer.invoke('update-task', baseDir, id, updates),
+  markTaskSelected: (baseDir, taskId) => ipcRenderer.invoke('mark-task-selected', baseDir, taskId),
   getEffectiveModelSettings: (baseDir, taskId) => ipcRenderer.invoke('get-effective-model-settings', baseDir, taskId),
   deleteTask: (baseDir, id) => ipcRenderer.invoke('delete-task', baseDir, id),
   duplicateTask: (baseDir, taskId) => ipcRenderer.invoke('duplicate-task', baseDir, taskId),
@@ -489,7 +490,9 @@ const api: ApplicationAPI = {
   },
   addWorkflowLogListener: (baseDir, taskId, callback) => {
     const listener = (_: Electron.IpcRendererEvent, data: WorkflowLogData) => {
-      if (!compareBaseDirs(data.baseDir, baseDir) || data.taskId !== taskId) return;
+      if (!compareBaseDirs(data.baseDir, baseDir) || data.taskId !== taskId) {
+        return;
+      }
       callback(data);
     };
     ipcRenderer.on('workflow-log', listener);

@@ -334,6 +334,10 @@ export const setupIpcHandlers = (eventsHandler: EventsHandler, serverController:
     return await eventsHandler.updateTask(baseDir, id, updates);
   });
 
+  ipcMain.handle('mark-task-selected', async (_, baseDir: string, taskId: string) => {
+    return await eventsHandler.markTaskSelected(baseDir, taskId);
+  });
+
   ipcMain.handle('get-effective-model-settings', async (_, baseDir: string, taskId: string) => {
     return await eventsHandler.getEffectiveModelSettings(baseDir, taskId);
   });

@@ -105,6 +105,7 @@ import { type AxiosInstance, create } from 'axios';
 import { io, Socket } from 'socket.io-client';
 import { compareBaseDirs } from '@common/utils';
 import { v4 as uuidv4 } from 'uuid';
+
 import { STREAM_CONFIG } from '@/api/stream-config';
 
 type EventDataMap = {
@@ -878,6 +879,9 @@ export class BrowserApi implements ApplicationAPI {
   }
   updateTask(baseDir: string, id: string, updates: Partial<TaskData>): Promise<boolean> {
     return this.post('/project/tasks', { projectDir: baseDir, id, updates });
+  }
+  markTaskSelected(baseDir: string, taskId: string): Promise<boolean> {
+    return this.post('/project/tasks/mark-selected', { projectDir: baseDir, taskId }).then((task) => !!task);
   }
   getEffectiveModelSettings(baseDir: string, taskId: string): Promise<EffectiveModelSettings | null> {
     return this.post('/project/tasks/effective-model-settings', { projectDir: baseDir, taskId });

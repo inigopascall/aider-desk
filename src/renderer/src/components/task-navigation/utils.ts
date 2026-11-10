@@ -80,3 +80,27 @@ export const getTaskActivity = (messages: Message[], translate: Translate): stri
 
   return latestText ? truncateTitle(latestText, ACTIVITY_LENGTH) : undefined;
 };
+
+/** Stable identity of a task across projects: `baseDir:taskId`. */
+export const compositeTaskKey = (baseDir: string, taskId: string): string => `${baseDir}:${taskId}`;
+
+/** The open task with the newest lastSelectedAt, excluding the currently active one; null when there is none. */
+export const getMostRecentlySelectedTask = (projectTasksMap: Map<string, TaskData[]>, activeTaskKey: string | null): TaskData | null => {
+  let best: TaskData | null = null;
+  let bestTimestamp = '';
+  projectTasksMap.forEach((tasks) => {
+    for (const task of tasks) {
+      if (!task.lastSelectedAt) {
+        continue;
+      }
+      if (activeTaskKey && compositeTaskKey(task.baseDir, task.id) === activeTaskKey) {
+        continue;
+      }
+      if (task.lastSelectedAt > bestTimestamp) {
+        best = task;
+        bestTimestamp = task.lastSelectedAt;
+      }
+    }
+  });
+  return best;
+};

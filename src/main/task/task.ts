@@ -3307,23 +3307,31 @@ export class Task {
   }
 
   public async ensureWorkflowHistory(): Promise<void> {
-    if (this.hasWorkflowHistory()) return;
+    if (this.hasWorkflowHistory()) {
+      return;
+    }
     await this.saveTask({ hasWorkflowHistory: true });
   }
 
   public async loadWorkflowLogs(): Promise<WorkflowLogData[]> {
-    if (!this.hasWorkflowHistory()) return [];
+    if (!this.hasWorkflowHistory()) {
+      return [];
+    }
     return this.workflowEventStore.load();
   }
 
   public async clearWorkflowEvents(): Promise<void> {
-    if (!this.hasWorkflowHistory()) return;
+    if (!this.hasWorkflowHistory()) {
+      return;
+    }
     await this.workflowEventStore.clear();
     await this.saveTask({ hasWorkflowHistory: false });
   }
 
   public async copyWorkflowEventsFrom(sourceTask: Task, untilTimestamp?: number): Promise<void> {
-    if (!sourceTask.hasWorkflowHistory()) return;
+    if (!sourceTask.hasWorkflowHistory()) {
+      return;
+    }
     await this.ensureWorkflowHistory();
     await this.workflowEventStore.copyFrom(sourceTask.workflowEventStore, { untilTimestamp });
   }
@@ -3394,12 +3402,7 @@ export class Task {
    * Persists a workflow summary/checkpoint as a normal assistant context
    * message and broadcasts it to the live renderer as a completed response.
    */
-  public async addWorkflowSummaryMessage(
-    run: WorkflowRunInfo,
-    content: string,
-    kind: 'checkpoint' | 'final-summary',
-    label?: string,
-  ): Promise<void> {
+  public async addWorkflowSummaryMessage(run: WorkflowRunInfo, content: string, kind: 'checkpoint' | 'final-summary', label?: string): Promise<void> {
     const messageId = uuidv4();
     const promptContext: PromptContext = {
       id: messageId,
@@ -4436,10 +4439,7 @@ export class Task {
         throw new Error('No active Agent profile found');
       }
 
-      const honePrompt = await this.promptsManager.getHoneConversationPrompt(
-        this,
-        preservedMessages.length > 0 ? preservedMessages.length : undefined,
-      );
+      const honePrompt = await this.promptsManager.getHoneConversationPrompt(this, preservedMessages.length > 0 ? preservedMessages.length : undefined);
 
       modelId = `${profile.provider}/${profile.model}`;
       const sanitizedMessages = await smartCompactMessages(messagesToHone, 0, CompactionLevel.Max);
@@ -5247,6 +5247,18 @@ ${error.stderr}`,
 
   async restartAiderConnector() {
     await this.aiderManager.start(true);
+  }
+
+  /**
+   * Records that this task was made the visible task in the UI. Saved with updateTimestamps=false so
+   * navigation never bumps updatedAt (quick switcher ordering, "start last task"). The timestamp is
+   * strictly increasing per task, even for two selections within the same millisecond.
+   */
+  public async markTaskSelected(): Promise<TaskData> {
+    const now = Date.now();
+    const previous = this.task.lastSelectedAt ? Date.parse(this.task.lastSelectedAt) : NaN;
+    const timestamp = Number.isFinite(previous) && now <= previous ? previous + 1 : now;
+    return this.updateTask({ lastSelectedAt: new Date(timestamp).toISOString() }, false);
   }
 
   public async updateTask(updates: Partial<TaskData>, updateTimestamps = true): Promise<TaskData> {

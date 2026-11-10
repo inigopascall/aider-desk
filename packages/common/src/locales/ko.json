@@ -765,6 +765,7 @@
       "cyclePrevProject": "이전 프로젝트로 전환",
       "switchProject": "프로젝트 {{number}}로 전환",
       "switchTask": "작업 {{number}}로 전환",
+      "toggleLastTask": "마지막 작업으로 전환",
       "focusPrompt": "프롬프트에 포커스",
       "newTask": "새 작업",
       "closeTask": "작업 닫기",

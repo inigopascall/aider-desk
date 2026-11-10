@@ -916,6 +916,7 @@
       "cyclePrevProject": "Cycle previous project",
       "switchProject": "Switch to Project {{number}}",
       "switchTask": "Switch to Task {{number}}",
+      "toggleLastTask": "Toggle Last Task",
       "focusPrompt": "Focus Prompt",
       "newTask": "New Task",
       "closeTask": "Close Task",

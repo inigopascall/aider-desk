@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ProjectData, TaskData, TaskNavigationSettings, getTaskNavigationSettings } from '@common/types';
 import { compareBaseDirs } from '@common/utils';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { useSearchParams } from 'react-router-dom';
 
+import { getMostRecentlySelectedTask } from './utils';
+
 import { useConfiguredHotkeys } from '@/hooks/useConfiguredHotkeys';
 import { useOverlayRegistration } from '@/hooks/useOverlayFocusRestore';
+import { useProjectStore } from '@/stores/projectStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTaskNavigationStore } from '@/stores/taskNavigationStore';
 import { URL_PARAMS, encodeBaseDir } from '@/utils/routes';
@@ -21,7 +24,7 @@ export const useTaskNavigationSettings = (): TaskNavigationSettings => {
 
 /** App: opens the quick task switcher, the global search and the topic map. */
 export const useTaskNavigationHotkeys = () => {
-  const { DIALOG_HOTKEYS } = useConfiguredHotkeys();
+  const { TASK_HOTKEYS, DIALOG_HOTKEYS } = useConfiguredHotkeys();
   const toggleQuickSwitcher = useTaskNavigationStore((state) => state.toggleQuickSwitcher);
   const toggleGlobalSearch = useTaskNavigationStore((state) => state.toggleGlobalSearch);
   const toggleTopicMap = useTaskNavigationStore((state) => state.toggleTopicMap);
@@ -57,6 +60,24 @@ export const useTaskNavigationHotkeys = () => {
     },
     HOTKEY_OPTIONS,
     [DIALOG_HOTKEYS.TOPIC_MAP, toggleTopicMap],
+  );
+
+  const toggleToLastTask = useCallback(() => {
+    const { activeTaskKey, requestTaskActivation: requestActivation } = useTaskNavigationStore.getState();
+    const target = getMostRecentlySelectedTask(useProjectStore.getState().projectTasksMap, activeTaskKey);
+    if (target) {
+      requestActivation(target.baseDir, target.id);
+    }
+  }, []);
+
+  useHotkeys(
+    TASK_HOTKEYS.TOGGLE_LAST_TASK,
+    (event) => {
+      event.preventDefault();
+      toggleToLastTask();
+    },
+    HOTKEY_OPTIONS,
+    [TASK_HOTKEYS.TOGGLE_LAST_TASK, toggleToLastTask],
   );
 };
 

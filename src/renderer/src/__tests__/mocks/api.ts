@@ -179,6 +179,7 @@ export const createMockApi = (overrides: Partial<ApplicationAPI> = {}): MockedOb
     // Task operations
     createNewTask: vi.fn((): Promise<TaskData> => Promise.resolve({ id: 'mock-task-id' } as TaskData)),
     updateTask: vi.fn((): Promise<boolean> => Promise.resolve(true)),
+    markTaskSelected: vi.fn((): Promise<boolean> => Promise.resolve(true)),
     getEffectiveModelSettings: vi.fn(() => Promise.resolve(null)),
     deleteTask: vi.fn((): Promise<boolean> => Promise.resolve(true)),
     duplicateTask: vi.fn((): Promise<TaskData> => Promise.resolve({ id: 'mock-duplicate-task-id' } as TaskData)),

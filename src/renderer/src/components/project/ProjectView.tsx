@@ -23,6 +23,7 @@ import { getTaskDir, getSortedVisibleTasks } from '@/utils/task-utils';
 import { cleanupProjectCache, cleanupTaskCache } from '@/stores/extensionUIStore';
 import { cleanupProcessingResponseMessage } from '@/hooks/useTaskResponseHandlers';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useTaskNavigationStore } from '@/stores/taskNavigationStore';
 import { useProjectSettings } from '@/contexts/ProjectSettingsContext';
 import { LoadingOverlay } from '@/components/common/LoadingOverlay';
 import { TaskViewRef } from '@/components/project/TaskView';
@@ -45,6 +46,7 @@ import { PaletteItem, PaletteItemType, useCommandPaletteStore } from '@/stores/c
 import { invokeAction, registerAction, unregisterAction } from '@/stores/actionsStore';
 import { FileEditorModal } from '@/components/Workspace/FileEditorModal';
 import { usePendingTaskActivation } from '@/components/task-navigation/hooks';
+import { compositeTaskKey } from '@/components/task-navigation/utils';
 
 const MAX_MOUNTED_TASKS = 5;
 
@@ -378,6 +380,25 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
     startupAppliedRef.current = true;
     void handleStartupMode(optimisticTasks);
   }, [isProjectActive, starting, tasksLoading, optimisticTasks, handleStartupMode]);
+
+  // Publish the visible task: the quick switcher hides it and the main process records
+  // lastSelectedAt for the previous-task toggle (a selection stamp never bumps updatedAt).
+  const setActiveTaskKey = useTaskNavigationStore((state) => state.setActiveTaskKey);
+  const activeTaskKey = activeTaskId ? compositeTaskKey(projectDir, activeTaskId) : null;
+  useEffect(() => {
+    if (!isProjectActive) {
+      return;
+    }
+    setActiveTaskKey(activeTaskKey);
+    if (activeTaskId) {
+      void api.markTaskSelected(projectDir, activeTaskId);
+    }
+    return () => {
+      if (useTaskNavigationStore.getState().activeTaskKey === activeTaskKey) {
+        setActiveTaskKey(null);
+      }
+    };
+  }, [activeTaskKey, activeTaskId, isProjectActive, projectDir, api, setActiveTaskKey]);
 
   // Track in-progress task ids so the mount pool can protect them from eviction.
   useEffect(() => {

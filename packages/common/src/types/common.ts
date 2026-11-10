@@ -911,6 +911,7 @@ export interface HotkeyConfig {
     switchTask7: string;
     switchTask8: string;
     switchTask9: string;
+    toggleLastTask: string;
     focusPrompt: string;
     newTask: string;
     closeTask: string;
@@ -1324,6 +1325,8 @@ export const TaskDataSchema = z.object({
   pinned: z.boolean().optional(),
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
+  /** ISO timestamp of the last time this task was made the visible task in the UI. Written by the main process; never bumps updatedAt. */
+  lastSelectedAt: z.string().optional(),
   startedAt: z.string().optional(),
   interruptedAt: z.string().optional(),
   completedAt: z.string().optional(),

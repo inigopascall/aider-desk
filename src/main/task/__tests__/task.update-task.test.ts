@@ -174,4 +174,28 @@ describe('Task.updateTask timestamps', () => {
     expect(result.lastAgentProviderMetadata).toEqual({ openai: { responseId: 'r1' } });
     expect(sendTaskUpdated).toHaveBeenCalledWith(expect.objectContaining({ updatedAt: OLD_UPDATED_AT }));
   });
+
+  it('marks the task selected with lastSelectedAt without changing updatedAt', async () => {
+    const task = createTask();
+    const sendTaskUpdated = (task as unknown as { eventManager: { sendTaskUpdated: ReturnType<typeof vi.fn> } }).eventManager.sendTaskUpdated;
+
+    const result = await task.markTaskSelected();
+
+    expect(result.updatedAt).toBe(OLD_UPDATED_AT);
+    expect(result.lastSelectedAt).toBeDefined();
+    expect(Date.parse(result.lastSelectedAt!)).toBeGreaterThan(Date.parse(OLD_UPDATED_AT));
+    expect(sendTaskUpdated).toHaveBeenCalledWith(expect.objectContaining({ lastSelectedAt: result.lastSelectedAt }));
+  });
+
+  it('keeps lastSelectedAt strictly increasing across rapid selections', async () => {
+    const task = createTask();
+
+    const first = await task.markTaskSelected();
+    const firstSelectedAt = first.lastSelectedAt;
+    const second = await task.markTaskSelected();
+
+    expect(Date.parse(firstSelectedAt!)).toBeGreaterThan(Date.parse(OLD_UPDATED_AT));
+    expect(Date.parse(second.lastSelectedAt!)).toBeGreaterThan(Date.parse(firstSelectedAt!));
+    expect(second.updatedAt).toBe(OLD_UPDATED_AT);
+  });
 });
