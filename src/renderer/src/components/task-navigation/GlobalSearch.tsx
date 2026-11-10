@@ -324,6 +324,7 @@ const GlobalSearchContent = () => {
                       <span className="shrink-0 text-2xs text-accent-primary">{t('taskNavigation.search.matchedConcept')}</span>
                     )}
                     {result.state && <TaskStateChip state={result.state} className="shrink-0" />}
+                    {result.archived && <span className="shrink-0 text-2xs italic text-text-muted">{t('taskSidebar.archived')}</span>}
                     <span className="shrink-0 max-w-[160px] truncate text-2xs text-text-muted">{getProjectName(result.baseDir)}</span>
                     {!isProjectOpen(result.baseDir) && <span className="shrink-0 text-2xs italic text-text-muted">{t('taskNavigation.search.notOpen')}</span>}
                     <span className="shrink-0 w-16 text-right text-2xs text-text-muted">{formatRelativeTime(result.updatedAt, i18n.language)}</span>
