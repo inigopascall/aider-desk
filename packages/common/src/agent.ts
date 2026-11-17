@@ -458,7 +458,7 @@ export const DEFAULT_AGENT_PROFILE: AgentProfile = {
   toolSettings: {
     [`${POWER_TOOL_GROUP_NAME}${TOOL_GROUP_NAME_SEPARATOR}${POWER_TOOL_BASH}`]: {
       allowedPattern: 'ls .*;cat .*;git status;git show;git log',
-      deniedPattern: 'rm .*;del .*;chown .*;chgrp .*;chmod .*',
+      deniedPattern: '\\brm\\b;\\bchown\\b;\\bchgrp\\b;\\bchmod\\b',
     },
   },
   includeContextFiles: false,

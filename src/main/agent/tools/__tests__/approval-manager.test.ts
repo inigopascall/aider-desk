@@ -107,4 +107,23 @@ describe('provider-executed tool approvals', () => {
     test.profile.toolSettings = { 'power---bash': { allowedPattern: '.*', deniedPattern: '' } };
     expect((await test.approve(test.toolName, { command: 'pwd' }, 'Approve'))[0]).toBe(false);
   });
+
+  it('names only the stop rule that refused a bash command', async () => {
+    const test = setup(AutonomyMode.Autonomous, ToolApprovalState.Always, 'power---bash');
+    test.profile.toolSettings = { 'power---bash': { deniedPattern: 'foo;\\bsudo\\b', allowedPattern: '' } };
+    const [approved, reason] = await test.approve(test.toolName, { command: 'sudo -n true' }, 'Approve');
+    expect(approved).toBe(false);
+    expect(reason).toContain('Bash command execution denied by settings (stop rule)');
+    expect(reason).toContain('\\bsudo\\b');
+    expect(reason).not.toContain('foo');
+  });
+
+  it('refuses a caution-pattern match with the caution instruction', async () => {
+    const test = setup(AutonomyMode.Autonomous, ToolApprovalState.Always, 'power---bash');
+    test.profile.toolSettings = { 'power---bash': { deniedPattern: '', allowedPattern: '.*', cautionPattern: '\\brm\\b' } };
+    const [approved, reason] = await test.approve(test.toolName, { command: 'rm -f /tmp/x' }, 'Approve');
+    expect(approved).toBe(false);
+    expect(reason).toContain('Bash command execution denied by settings (caution rule)');
+    expect(test.askQuestion).not.toHaveBeenCalled();
+  });
 });

@@ -769,7 +769,10 @@ export type PromptSidecarFilename = (typeof PROMPT_SIDECAR_FILES)[number];
 
 export interface BashToolSettings {
   allowedPattern: string;
+  /** Stop rules: commands matching any of these `;`-separated regular expressions are refused, and the agent is told not to retry. */
   deniedPattern: string;
+  /** Caution rules: commands matching any of these `;`-separated regular expressions are refused, and the agent may resend once without the matched part. */
+  cautionPattern?: string;
 }
 
 export type ToolSettings = BashToolSettings;

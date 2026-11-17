@@ -2,6 +2,8 @@ import { AgentProfile, AutonomyMode, BashToolSettings, QuestionData, ToolApprova
 import { ProviderToolApprovalHandler } from '@common/extensions';
 import { POWER_TOOL_BASH, POWER_TOOL_GROUP_NAME, TOOL_GROUP_NAME_SEPARATOR } from '@common/tools';
 
+import { findBashGuardMatch, formatBashGuardRefusal, logBashGuardRefusal } from './bash-guard';
+
 import type { ToolSet } from 'ai';
 
 import { Task } from '@/task';
@@ -35,8 +37,10 @@ export class ApprovalManager {
             ?.split(';')
             .filter(Boolean)
             .some((pattern) => new RegExp(pattern).test(command));
-        if (matches(settings?.deniedPattern)) {
-          return [false, 'Bash command denied by Power bash settings. Do not work around this rejection.'];
+        const guardMatch = findBashGuardMatch(command, settings);
+        if (guardMatch) {
+          logBashGuardRefusal(guardMatch, { taskId: this.task.taskId, agentProfile: this.profile.name, command });
+          return [false, formatBashGuardRefusal(guardMatch)];
         }
         approvedBySettings = !!matches(settings?.allowedPattern);
       }

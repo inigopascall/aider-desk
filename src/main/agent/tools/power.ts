@@ -24,6 +24,7 @@ import {
 import { isURL } from '@common/utils';
 
 import { ApprovalManager } from './approval-manager';
+import { findBashGuardMatch, formatBashGuardRefusal, logBashGuardRefusal } from './bash-guard';
 
 import { search } from '@/utils/probe';
 import { Task } from '@/task';
@@ -764,13 +765,13 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
       const questionSubject = `Command: ${command}\nWorking Directory: ${cwd || '.'}\nTimeout: ${timeout}ms`;
 
       // Pattern validation
-      const bashSettings = profile.toolSettings?.[toolId] as BashToolSettings;
+      const bashSettings = profile.toolSettings?.[toolId] as BashToolSettings | undefined;
 
       logger.debug('Bash tool settings:', { bashSettings });
-      // Check denied patterns first
-      const deniedPatterns = bashSettings?.deniedPattern?.split(';').filter(Boolean) || [];
-      if (deniedPatterns.some((pattern) => new RegExp(pattern).test(command))) {
-        return `Bash command execution denied by settings. Command matches denied pattern: \`${bashSettings?.deniedPattern}\`. If the command is destructive, you must not try to workaround it, inform the user instead.`;
+      const guardMatch = findBashGuardMatch(command, bashSettings);
+      if (guardMatch) {
+        logBashGuardRefusal(guardMatch, { taskId: task.taskId, agentProfile: profile.name, command });
+        return formatBashGuardRefusal(guardMatch);
       }
 
       let approvedBySettings = false;
