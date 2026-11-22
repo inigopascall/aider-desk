@@ -253,6 +253,7 @@ type TooltipProps = {
   align?: TooltipAlign;
   delayDuration?: number;
   maxWidth?: number | string;
+  disabled?: boolean;
 };
 
 const DEFAULT_DELAY = 200;
@@ -264,7 +265,7 @@ export const TooltipProvider = ({ children, ...props }: TooltipPrimitive.Tooltip
   </TooltipPrimitive.Provider>
 );
 
-export const Tooltip = ({ content, children, side, align, delayDuration, maxWidth = '300px' }: TooltipProps) => {
+export const Tooltip = ({ content, children, side, align, delayDuration, maxWidth = '300px', disabled = false }: TooltipProps) => {
   const anchorRef = useRef<HTMLElement | null>(null);
   const delayTimeoutRef = useRef<number | undefined>(undefined);
 
@@ -276,6 +277,9 @@ export const Tooltip = ({ content, children, side, align, delayDuration, maxWidt
   }, []);
 
   const handleShow = useCallback(() => {
+    if (disabled) {
+      return;
+    }
     clearDelay();
     const delay = Date.now() - store.lastHiddenAt < SKIP_DELAY_DURATION ? 0 : (delayDuration ?? DEFAULT_DELAY);
     delayTimeoutRef.current = window.setTimeout(() => {
@@ -283,7 +287,7 @@ export const Tooltip = ({ content, children, side, align, delayDuration, maxWidt
         showTooltip({ content, anchorEl: anchorRef.current, side, align, maxWidth });
       }
     }, delay);
-  }, [align, clearDelay, content, delayDuration, maxWidth, side]);
+  }, [align, clearDelay, content, delayDuration, disabled, maxWidth, side]);
 
   const handleHide = useCallback(() => {
     clearDelay();
@@ -291,6 +295,17 @@ export const Tooltip = ({ content, children, side, align, delayDuration, maxWidt
       hideTooltip(anchorRef.current);
     }
   }, [clearDelay]);
+
+  // Suppress the tooltip while a dependent overlay (e.g. the selector's own dropdown) is open:
+  // cancel any pending show and hide a visible bubble immediately.
+  useEffect(() => {
+    if (disabled) {
+      clearDelay();
+      if (anchorRef.current) {
+        hideTooltip(anchorRef.current);
+      }
+    }
+  }, [disabled, clearDelay]);
 
   const showFromEvent = (e: PointerEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
     anchorRef.current = e.currentTarget;

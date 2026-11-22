@@ -88,31 +88,48 @@ export const useTaskDataHandlers = (baseDir: string, taskId: string) => {
     [taskId],
   );
 
-  // The context manifest is fetched once per task and then kept current by the backend's coalesced updates.
+  // The context manifest is fetched per task and then kept current by the backend's coalesced updates. It is fetched
+  // again after a socket reconnect and when the page becomes visible: updates sent while the connection was down are
+  // lost, and a request in flight when the machine went to sleep may never settle.
   useEffect(() => {
     let disposed = false;
-    let updateReceived = false;
+    // Bumped by every request and every pushed update; only a response to the latest of them is applied.
+    let generation = 0;
     const removeContextManifest = api.addContextManifestUpdatedListener(baseDir, taskId, ({ manifest }: ContextManifestUpdatedData) => {
-      updateReceived = true;
+      generation++;
       updateTaskState(taskId, { contextManifest: manifest });
     });
 
-    api
-      .getTaskContextManifest(baseDir, taskId)
-      .then((manifest) => {
-        // An update that arrived while the request was in flight is newer than this response.
-        if (!disposed && !updateReceived) {
-          updateTaskState(taskId, { contextManifest: manifest });
-        }
-      })
-      .catch((error: unknown) => {
-        // eslint-disable-next-line no-console
-        console.error('Failed to load the context manifest:', error);
-      });
+    const fetchContextManifest = () => {
+      const requestGeneration = ++generation;
+      api
+        .getTaskContextManifest(baseDir, taskId)
+        .then((manifest) => {
+          if (!disposed && requestGeneration === generation) {
+            updateTaskState(taskId, { contextManifest: manifest });
+          }
+        })
+        .catch((error: unknown) => {
+          // eslint-disable-next-line no-console
+          console.error('Failed to load the context manifest:', error);
+        });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchContextManifest();
+      }
+    };
+
+    fetchContextManifest();
+    const removeSocketReconnect = api.addSocketReconnectListener(fetchContextManifest);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       disposed = true;
       removeContextManifest();
+      removeSocketReconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [api, baseDir, taskId]);
 

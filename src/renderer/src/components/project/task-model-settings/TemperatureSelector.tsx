@@ -127,7 +127,7 @@ export const TemperatureSelector = ({ temperature, agentProfileName, onChange, d
 
   return (
     <div ref={containerRef} className="relative flex items-center flex-shrink-0">
-      <Tooltip content={getTooltip()}>
+      <Tooltip content={getTooltip()} disabled={isOpen}>
         <button
           type="button"
           disabled={disabled}

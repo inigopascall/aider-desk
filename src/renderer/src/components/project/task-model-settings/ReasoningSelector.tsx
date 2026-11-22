@@ -74,7 +74,7 @@ export const ReasoningSelector = ({ reasoning, agentProfileName, onChange, disab
 
   return (
     <div ref={containerRef} className="relative flex items-center flex-shrink-0">
-      <Tooltip content={getTooltip()}>
+      <Tooltip content={getTooltip()} disabled={isOpen}>
         <button
           type="button"
           disabled={disabled}
