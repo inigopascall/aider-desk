@@ -68,7 +68,7 @@ const listTasksInputSchema = z
       .string()
       .optional()
       .describe(
-        'Filter tasks by state. Built-in states: TODO, READY_FOR_IMPLEMENTATION, IN_PROGRESS, INTERRUPTED, DELEGATED, MORE_INFO_NEEDED, READY_FOR_REVIEW, DONE.',
+        'Filter tasks by state. Built-in states: TODO, READY_FOR_IMPLEMENTATION, IN_PROGRESS, INTERRUPTED, DELEGATED, MORE_INFO_NEEDED, READY_FOR_REVIEW, COME_BACK_LATER, DONE.',
       ),
     createdAfter: taskDateSchema.optional().describe('Include tasks created at or after this date or ISO 8601 timestamp'),
     createdBefore: taskDateSchema.optional().describe('Include tasks created at or before this date or ISO 8601 timestamp'),

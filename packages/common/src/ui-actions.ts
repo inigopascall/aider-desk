@@ -72,6 +72,7 @@ export const UI_ACTIONS = [
   { id: 'task.state.readyForImplementation', labelKey: 'taskState.READY_FOR_IMPLEMENTATION', descriptionKey: 'taskSidebar.changeState' },
   { id: 'task.state.readyForReview', labelKey: 'taskState.READY_FOR_REVIEW', descriptionKey: 'taskSidebar.changeState' },
   { id: 'task.state.moreInfoNeeded', labelKey: 'taskState.MORE_INFO_NEEDED', descriptionKey: 'taskSidebar.changeState' },
+  { id: 'task.state.comeBackLater', labelKey: 'taskState.COME_BACK_LATER', descriptionKey: 'taskSidebar.changeState' },
   { id: 'task.state.done', labelKey: 'taskState.DONE', descriptionKey: 'taskSidebar.changeState' },
 
   // Git

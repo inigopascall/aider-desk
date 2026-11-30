@@ -8,7 +8,7 @@ A Kanban board for AiderDesk project tasks, grouped by task state.
 
 ## Features
 
-- **Visual task board** — displays all project tasks across 8 columns matching AiderDesk's `DefaultTaskState` values
+- **Visual task board** — displays all project tasks across 9 columns matching AiderDesk's `DefaultTaskState` values
 - **Auto-updating** — board refreshes when tasks are created, updated, or closed
 - **Task activation** — click a task card to navigate to it in the sidebar
 - **Task count badges** — each column shows the number of tasks it contains
@@ -23,6 +23,7 @@ A Kanban board for AiderDesk project tasks, grouped by task state.
 | 💬 | More Info Needed | Tasks requiring additional information |
 | ⏸️ | Interrupted | Tasks that have been paused |
 | 🔄 | Delegated | Tasks delegated to others |
+| 🔖 | Come Back Later | Tasks parked to revisit later |
 | 👀 | Ready for Review | Tasks awaiting review |
 | ✅ | Done | Completed tasks |
 

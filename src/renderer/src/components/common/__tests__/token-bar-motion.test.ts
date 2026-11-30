@@ -12,6 +12,10 @@ describe('token bar motion CSS', () => {
     expect(css).not.toMatch(/body\.disable-css-streaming-animations[\s\S]*?\.token-footprint-motion \* /);
   });
 
+  it('removes the background blur from full-screen overlays under the kill switch', () => {
+    expect(css).toMatch(/body\.disable-css-streaming-animations \.fixed\.backdrop-blur-sm \{[\s\S]*?backdrop-filter:\s*none\s*!important;/);
+  });
+
   it('defines finite width motion and initial states for both layouts', () => {
     const motionBlock = css.match(/\.token-footprint-motion \{([\s\S]*?)\}/)?.[1] ?? '';
     expect(motionBlock).toMatch(/transition:\s*width 320ms ease-out;/);

@@ -2181,6 +2181,7 @@
     "messageCount": "메시지 수"
   },
   "taskState": {
+    "COME_BACK_LATER": "나중에 다시 보기",
     "DELEGATED": "위임됨",
     "DONE": "완료됨",
     "IN_PROGRESS": "진행 중",

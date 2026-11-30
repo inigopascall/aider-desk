@@ -2185,6 +2185,7 @@
     "messageCount": "消息数量"
   },
   "taskState": {
+    "COME_BACK_LATER": "稍后再看",
     "DELEGATED": "已委派",
     "DONE": "已完成",
     "IN_PROGRESS": "进行中",

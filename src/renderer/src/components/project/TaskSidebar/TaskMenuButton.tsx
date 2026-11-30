@@ -292,6 +292,7 @@ export const TaskMenuButton = memo(
                       DefaultTaskState.ReadyForImplementation,
                       DefaultTaskState.ReadyForReview,
                       DefaultTaskState.MoreInfoNeeded,
+                      DefaultTaskState.ComeBackLater,
                       DefaultTaskState.Done,
                     ].map((state) => (
                       <li

@@ -15,6 +15,7 @@
     { id: 'INTERRUPTED', emoji: '⏸️', label: 'Interrupted' },
     { id: 'DELEGATED', emoji: '🔄', label: 'Delegated' },
     { id: 'READY_FOR_REVIEW', emoji: '👀', label: 'Ready for Review' },
+    { id: 'COME_BACK_LATER', emoji: '🔖', label: 'Come Back Later' },
     { id: 'DONE', emoji: '✅', label: 'Done' }
   ];
 

@@ -36,7 +36,7 @@ Lists all tasks in the current project, providing an overview of available work.
 
 **Parameters:**
 - `offset`, `limit` (optional, number): Pagination
-- `state` (optional, string): Filter by state (built-in states: TODO, READY_FOR_IMPLEMENTATION, IN_PROGRESS, INTERRUPTED, DELEGATED, MORE_INFO_NEEDED, READY_FOR_REVIEW, DONE)
+- `state` (optional, string): Filter by state (built-in states: TODO, READY_FOR_IMPLEMENTATION, IN_PROGRESS, INTERRUPTED, DELEGATED, MORE_INFO_NEEDED, READY_FOR_REVIEW, COME_BACK_LATER, DONE)
 - `createdAfter` / `createdBefore`, `updatedAfter` / `updatedBefore` (optional, date or ISO 8601 timestamp): Filter by date ranges
 - `workingMode` (optional, string): Filter by working mode (`local` or `worktree`)
 - `archived`, `pinned` (optional, boolean): Filter by archived/pinned status

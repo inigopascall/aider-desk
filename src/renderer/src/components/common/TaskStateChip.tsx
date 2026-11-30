@@ -22,6 +22,8 @@ export const getStateTextClass = (state: string): string => {
       return 'text-info-light';
     case DefaultTaskState.InProgress:
       return 'text-button-primary';
+    case DefaultTaskState.ComeBackLater:
+      return 'text-pink-400';
     default:
       return 'text-text-primary';
   }

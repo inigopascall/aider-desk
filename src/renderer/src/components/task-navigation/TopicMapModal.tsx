@@ -174,9 +174,17 @@ const TopicMapContent = ({ task, viewKey, onScrollToMessage, onRequestRestore }:
   const running = task.state === DefaultTaskState.InProgress;
   const archives = useMemo(() => [...getCompactionArchives(task)].sort((first, second) => second.createdAt.localeCompare(first.createdAt)), [task]);
 
+  // Each fetch tokenises the whole conversation in the main process, and while the task streams its
+  // messages change many times a second. Fetch quickly when the map opens; after that, wait for a
+  // one-second pause in message updates before fetching again.
+  const estimatesRequestedFor = useRef<string | null>(null);
+
   useEffect(() => {
     let cancelled = false;
+    const estimatesTaskKey = `${task.baseDir}:${task.id}`;
+    const delay = estimatesRequestedFor.current === estimatesTaskKey ? 1000 : 80;
     const timer = window.setTimeout(() => {
+      estimatesRequestedFor.current = estimatesTaskKey;
       const identity = `${task.baseDir}:${task.id}:${topics[0]?.messageIds[0] ?? ''}`;
       if (estimateIdentity.current !== identity) {
         estimateIdentity.current = identity;
@@ -194,7 +202,7 @@ const TopicMapContent = ({ task, viewKey, onScrollToMessage, onRequestRestore }:
             setEstimates(null);
           }
         });
-    }, 80);
+    }, delay);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);

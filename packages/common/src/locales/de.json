@@ -2091,6 +2091,7 @@
     "messageCount": "Nachrichtenanzahl"
   },
   "taskState": {
+    "COME_BACK_LATER": "Später ansehen",
     "DELEGATED": "Delegiert",
     "DONE": "Erledigt",
     "IN_PROGRESS": "In Bearbeitung",

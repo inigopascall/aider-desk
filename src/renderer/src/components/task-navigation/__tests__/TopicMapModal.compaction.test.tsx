@@ -188,7 +188,7 @@ describe('TopicMapModal compaction concurrency', () => {
 
     messages.current = [{}] as never[];
     view.rerender(<TopicMapModal task={task} onScrollToMessage={vi.fn()} />);
-    await waitFor(() => expect(screen.getAllByTestId('topic-token-bar')[0]).toHaveAttribute('data-token-count', '100'));
+    await waitFor(() => expect(screen.getAllByTestId('topic-token-bar')[0]).toHaveAttribute('data-token-count', '100'), { timeout: 3000 });
     expect(screen.getAllByTestId('topic-token-bar')[1]).toHaveAttribute('data-token-count', '200');
     expect(screen.getAllByTestId('topic-token-bar')[1]).toHaveStyle({ width: 'calc(max(2.2rem, 2em) * 1)' });
     expect(screen.getAllByTestId('topic-token-bar')[2]).not.toHaveAttribute('data-token-count');

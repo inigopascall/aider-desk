@@ -70,7 +70,10 @@ export const createSubagentsToolset = async (
     }),
     execute: async (input, { toolCallId }) => {
       const { prompt, subagentId, description } = input;
-      const targetSubagent = findEnabledSubagent(enabledSubagents, subagentId);
+      // Resolve the subagent from the current profiles so edits saved during this run apply to the next call;
+      // fall back to the profiles captured when the run started if it is no longer found.
+      const currentSubagents = getEnabledSubagents(agentProfileManager.getProjectProfiles(task.project), mainAgentProfile);
+      const targetSubagent = findEnabledSubagent(currentSubagents, subagentId) ?? findEnabledSubagent(enabledSubagents, subagentId);
       if (!targetSubagent) {
         return `Error: Subagent with ID '${subagentId}' not found or not enabled.`;
       }

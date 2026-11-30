@@ -828,6 +828,11 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
           void handleUpdateTask(activeTaskId, { state: DefaultTaskState.MoreInfoNeeded });
         }
       },
+      'task.state.comeBackLater': () => {
+        if (activeTaskId) {
+          void handleUpdateTask(activeTaskId, { state: DefaultTaskState.ComeBackLater });
+        }
+      },
       'task.state.done': () => {
         if (activeTaskId) {
           void handleUpdateTask(activeTaskId, { state: DefaultTaskState.Done });

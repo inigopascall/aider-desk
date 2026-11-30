@@ -237,10 +237,12 @@ describe('TaskSidebar', () => {
     expect(getMenuStateText('READY_FOR_IMPLEMENTATION')).toBeInTheDocument();
     expect(getMenuStateText('READY_FOR_REVIEW')).toBeInTheDocument();
     expect(getMenuStateText('MORE_INFO_NEEDED')).toBeInTheDocument();
+    expect(getMenuStateText('COME_BACK_LATER')).toBeInTheDocument();
     expect(getMenuStateText('DONE')).toBeInTheDocument();
     expect(screen.queryByText('#E74C3C')).not.toBeInTheDocument();
     expect(getMenuStateText('READY_FOR_REVIEW')).toHaveClass('text-success-light');
     expect(getMenuStateText('MORE_INFO_NEEDED')).toHaveClass('text-error');
+    expect(getMenuStateText('COME_BACK_LATER')).toHaveClass('text-pink-400');
     expect(getMenuStateText('READY_FOR_REVIEW')).toHaveClass('border-border-dark-light', 'bg-bg-tertiary-emphasis');
 
     fireEvent.click(getMenuStateText('DONE'));

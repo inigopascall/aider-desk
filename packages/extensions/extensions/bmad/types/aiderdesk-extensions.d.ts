@@ -114,7 +114,7 @@ declare module '@aiderdesk/extensions' {
     parentId?: string;
     name?: string;
     currentMode?: string;
-    /** Task state: 'TODO' | 'IN_PROGRESS' | 'INTERRUPTED' | 'DELEGATED' | 'MORE_INFO_NEEDED' | 'READY_FOR_REVIEW' | 'READY_FOR_IMPLEMENTATION' | 'DONE' */
+    /** Task state: 'TODO' | 'IN_PROGRESS' | 'INTERRUPTED' | 'DELEGATED' | 'MORE_INFO_NEEDED' | 'READY_FOR_REVIEW' | 'READY_FOR_IMPLEMENTATION' | 'COME_BACK_LATER' | 'DONE' */
     state?: string;
     metadata?: Record<string, unknown>;
   }

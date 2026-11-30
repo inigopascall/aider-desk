@@ -1401,6 +1401,7 @@ export enum DefaultTaskState {
   MoreInfoNeeded = 'MORE_INFO_NEEDED',
   ReadyForReview = 'READY_FOR_REVIEW',
   ReadyForImplementation = 'READY_FOR_IMPLEMENTATION',
+  ComeBackLater = 'COME_BACK_LATER',
   Done = 'DONE',
 }
 
@@ -1414,6 +1415,7 @@ export const TaskStateEmoji: Record<DefaultTaskState, string> = {
   [DefaultTaskState.Delegated]: '🔄',
   [DefaultTaskState.MoreInfoNeeded]: '💬',
   [DefaultTaskState.ReadyForReview]: '👀',
+  [DefaultTaskState.ComeBackLater]: '🔖',
   [DefaultTaskState.Done]: '✅',
 };
 

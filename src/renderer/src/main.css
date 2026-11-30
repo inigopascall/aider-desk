@@ -385,6 +385,13 @@ body.disable-css-streaming-animations
   transition: none !important;
 }
 
+/* A slightly darker backdrop stands in for the blur. */
+body.disable-css-streaming-animations .fixed.backdrop-blur-sm {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background-color: rgb(0 0 0 / 0.6) !important;
+}
+
 /* One-off growth and value changes; intrinsic bars resize their layout box so adjacent labels follow the painted edge. */
 .token-footprint-motion {
   transition: width 320ms ease-out;

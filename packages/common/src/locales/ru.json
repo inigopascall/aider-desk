@@ -2178,6 +2178,7 @@
     "messageCount": "Количество сообщений"
   },
   "taskState": {
+    "COME_BACK_LATER": "Вернуться позже",
     "DELEGATED": "Делегирована",
     "DONE": "Завершена",
     "IN_PROGRESS": "В процессе",
