@@ -62,7 +62,7 @@ export const toConversationEntries = (messages: ContextMessage[], options: Conve
   const entries: ConversationEntry[] = [];
 
   for (const message of messages) {
-    if (message.role === 'tool' || !message.id) {
+    if (message.role === 'tool' || message.role === 'log' || !message.id) {
       continue;
     }
     if (isTopicCompactionMessageId(message.id) && (isTopicCompactionPromptMessageId(message.id) || !options.includeCompactionSummaries)) {

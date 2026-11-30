@@ -1,4 +1,3 @@
-/* eslint-disable react-compiler/react-compiler */
 import {
   acceptCompletion,
   autocompletion,
@@ -12,7 +11,7 @@ import {
 } from '@codemirror/autocomplete';
 import { EditorView, keymap } from '@codemirror/view';
 import { AIDER_MODES, Mode, PromptBehavior, QueuedPromptData, QuestionData, SuggestionMode } from '@common/types';
-import CodeMirror, { Annotation, Prec, type Extension, type ReactCodeMirrorRef } from '@uiw/react-codemirror';
+import CodeMirror, { Prec, type Extension } from '@uiw/react-codemirror';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useDebounce } from '@reactuses/core';
 import { useHotkeys } from 'react-hotkeys-hook';
@@ -23,11 +22,15 @@ import { MdSave, MdStop, MdMic, MdMicOff, MdOutlineScheduleSend } from 'react-ic
 import { AiOutlineClose } from 'react-icons/ai';
 import { LuMinimize2 } from 'react-icons/lu';
 import { clsx } from 'clsx';
-import { parseCommandArgs, parseSkillCommand, SKILL_COMMAND_PREFIX } from '@common/utils';
+import { parseCommandArgs, parseSkillCommand, SKILL_COMMAND_ALIASES, SKILL_COMMAND_PREFIX } from '@common/utils';
 import { getSubagentId } from '@common/agent';
 
 import { QueuedPromptsList } from './QueuedPromptsList';
 import { usePromptFieldText } from './usePromptFieldText';
+import { useTypingPlaceholder } from './useTypingPlaceholder';
+import { useInitialEditorText } from './useInitialEditorText';
+import { useVoiceTranscriptionText } from './useVoiceTranscriptionText';
+import { usePromptFieldEditor } from './usePromptFieldEditor';
 import { wordCompletions } from './wordCompletions';
 import { acceptPathSegment } from './acceptPathSegment';
 import { promptEditorTheme } from './promptMarkdown';
@@ -48,7 +51,10 @@ import { TaskActivityIndicator } from '@/components/common/TaskActivityIndicator
 import { getMarkdownEditorExtensions } from '@/components/common/MarkdownEditor';
 import { useSettingsStore } from '@/stores/settingsStore';
 
-const External = Annotation.define<boolean>();
+const loadVimExtension = async (): Promise<Extension> => {
+  const module = await import('@replit/codemirror-vim');
+  return module.vim();
+};
 
 const COMMANDS = [
   '/code',
@@ -151,6 +157,7 @@ type Props = {
   onModeChanged: (mode: Mode) => void;
   runPrompt: (prompt: string, images?: string[]) => void;
   savePrompt: (prompt: string) => Promise<void>;
+  hasMessages?: boolean;
   showFileDialog: (readOnly: boolean) => void;
   addFiles?: (filePaths: string[], readOnly?: boolean) => void;
   clearMessages: () => void;
@@ -195,6 +202,7 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
       taskId,
       processing = false,
       isActive = false,
+      hasMessages = false,
       allFiles = [],
       words = [],
       inputHistory = [],
@@ -240,6 +248,7 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
     const { t } = useTranslation();
     const { isMobile } = useResponsive();
     const queuedPrompts = useTaskQueuedPrompts(taskId);
+    const { editorRef, dispatchEditorText, registerEditor } = usePromptFieldEditor();
     const [text, setText] = useState('');
     const [pastedImages, setPastedImages] = useState<string[]>([]);
     const debouncedText = useDebounce(text, 100);
@@ -253,15 +262,10 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
         return DEFAULT_EXPANDED_EDITOR_FONT_SIZE;
       }
     });
-    const { setText: setSavedText } = usePromptFieldText(baseDir, taskId, (text) => {
-      const view = editorRef.current?.view;
-      view?.dispatch({
-        changes: { from: 0, to: view.state.doc.toString().length, insert: text },
-        annotations: [External.of(true)],
-      });
-      setText(text);
+    const { setText: setSavedText } = usePromptFieldText(baseDir, taskId, (loadedText) => {
+      dispatchEditorText(loadedText);
+      setText(loadedText);
     });
-    const [placeholderIndex, setPlaceholderIndex] = useState(1);
     const [historyMenuVisible, setHistoryMenuVisible] = useState(false);
     const [highlightedHistoryItemIndex, setHighlightedHistoryItemIndex] = useState(0);
     const [historyLimit, setHistoryLimit] = useState(HISTORY_MENU_CHUNK_SIZE);
@@ -271,7 +275,16 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
       command: string;
       args?: string;
     } | null>(null);
-    const editorRef = useRef<ReactCodeMirrorRef>(null);
+    const placeholders = useMemo(() => Array.from({ length: PLACEHOLDER_COUNT }, (_, i) => t(`promptField.placeholders.${i}`)), [t]);
+    const questionPlaceholder = question ? t('promptField.questionPlaceholder') : null;
+    const staticPlaceholder = questionPlaceholder ?? (hasMessages ? t('promptField.chatPlaceholder') : null);
+    const { placeholderExtension } = useTypingPlaceholder({
+      editorRef,
+      placeholders,
+      staticPlaceholder,
+      enabled: isActive,
+      hasText: !!text,
+    });
     const [customCommands, extensionCommands] = useCommands(baseDir);
     const skills = useSkills(baseDir, taskId);
     const api = useApi();
@@ -296,20 +309,15 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
       mediaDevicesAvailable,
       mediaStream,
     } = useAudioRecorder();
-    const [textBeforeRecording, setTextBeforeRecording] = useState('');
     const disableCssStreamingAnimations = useSettingsStore((state) => state.settings?.disableCssStreamingAnimations ?? true);
 
     const setTextWithDispatch = useCallback(
       (newText: string) => {
-        const view = editorRef.current?.view;
-        view?.dispatch({
-          changes: { from: 0, to: view.state.doc.toString().length, insert: newText },
-          annotations: [External.of(true)],
-        });
+        dispatchEditorText(newText);
         setText(newText);
         setSavedText(newText);
       },
-      [setText, setSavedText],
+      [dispatchEditorText, setSavedText],
     );
 
     useEffect(() => {
@@ -340,23 +348,7 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
       return () => container.removeEventListener('wheel', handleWheel);
     }, [editorMaximized]);
 
-    useEffect(() => {
-      if (text) {
-        // we need to set the text when the component mounts and the text is not empty (e.g. Activity use case)
-        requestAnimationFrame(() => {
-          const view = editorRef.current?.view;
-          view?.dispatch({
-            changes: {
-              from: 0,
-              to: view.state.doc.toString().length,
-              insert: text,
-            },
-            annotations: [External.of(true)],
-          });
-        });
-      }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    useInitialEditorText(text, dispatchEditorText);
 
     useEffect(() => {
       if (voiceError) {
@@ -364,26 +356,14 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
       }
     }, [voiceError]);
 
-    useEffect(() => {
-      if (isRecording) {
-        setTextBeforeRecording(text);
-      } else if (transcription) {
-        // When recording stops, we reset after a short delay or immediately?
-        // We want to keep the text.
-        // We just need to reset the recorder state for next time.
-        resetTranscription();
-        setTextBeforeRecording('');
-      }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isRecording]);
-
-    useEffect(() => {
-      if ((isRecording || isProcessing) && transcription) {
-        const separator = textBeforeRecording && !textBeforeRecording.endsWith(' ') ? ' ' : '';
-        setTextWithDispatch(textBeforeRecording + separator + transcription);
-      }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [transcription, isRecording, isProcessing, textBeforeRecording]);
+    useVoiceTranscriptionText({
+      text,
+      isRecording,
+      isProcessing,
+      transcription,
+      resetTranscription,
+      setText: setTextWithDispatch,
+    });
 
     const completionSource = useCallback(
       async (context: CompletionContext): Promise<CompletionResult | null> => {
@@ -470,9 +450,10 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
             const allCommands = [...customCommands, ...extensionCommands];
             const customCmds = allCommands.map((cmd) => `/${cmd.name}`);
             const skillCmds = userInvocableSkills.map((skill) => `${SKILL_COMMAND_PREFIX}${skill.name}`);
+            const skillAliases = SKILL_COMMAND_ALIASES.filter((alias) => userInvocableSkills.some((skill) => skill.name === alias.slice(1)));
             return {
               from: 0,
-              options: [...COMMANDS, SKILL_COMMAND_PREFIX, ...customCmds, ...skillCmds].map((cmd) => {
+              options: [...new Set([...COMMANDS, SKILL_COMMAND_PREFIX, ...customCmds, ...skillCmds, ...skillAliases])].map((cmd) => {
                 const option: Completion = { label: cmd, type: 'keyword' };
 
                 // Re-open the completion menu to show skill names right after accepting /skill:
@@ -487,7 +468,7 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
 
                 return option;
               }),
-              validFor: /^\/\w*$/,
+              validFor: /^\/[\w-]*$/,
             };
           }
         }
@@ -835,23 +816,6 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
       setSavedText(text);
     }, [setSavedText, text]);
 
-    const handleSubmitSkill = useCallback(
-      async (skillCommand: { skillName: string; prompt: string }) => {
-        const activated = await api.activateSkill(baseDir, taskId, skillCommand.skillName);
-        if (!activated) {
-          showErrorNotification(t('promptField.skillNotFound', { skill: skillCommand.skillName }));
-          return;
-        }
-
-        if (skillCommand.prompt) {
-          runPrompt(skillCommand.prompt, pastedImages.length > 0 ? pastedImages : undefined);
-        }
-        prepareForNextPrompt();
-        setPlaceholderIndex(Math.floor(Math.random() * PLACEHOLDER_COUNT));
-      },
-      [api, baseDir, taskId, runPrompt, pastedImages, prepareForNextPrompt, t],
-    );
-
     const handleSubmit = useCallback(() => {
       scrollToBottom?.();
       void stopRecording();
@@ -866,13 +830,15 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
             const images = pastedImages.length > 0 ? pastedImages : undefined;
             void api.runCustomCommand(baseDir, taskId, cmd, args, mode, images);
             prepareForNextPrompt();
-            setPlaceholderIndex(Math.floor(Math.random() * PLACEHOLDER_COUNT));
             return;
           }
 
           const skillCommand = parseSkillCommand(text);
           if (skillCommand) {
-            void handleSubmitSkill(skillCommand);
+            const images = pastedImages.length > 0 ? pastedImages : undefined;
+            runPrompt(text, images);
+            prepareForNextPrompt();
+            setPastedImages([]);
             return;
           }
 
@@ -908,7 +874,6 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
           prepareForNextPrompt();
           setPastedImages([]);
         }
-        setPlaceholderIndex(Math.floor(Math.random() * PLACEHOLDER_COUNT));
       }
     }, [
       scrollToBottom,
@@ -924,7 +889,6 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
       prepareForNextPrompt,
       pendingCommand,
       handleConfirmCommand,
-      handleSubmitSkill,
       runPrompt,
       runCommand,
       subagentProfiles,
@@ -936,7 +900,6 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
         try {
           await savePrompt(text);
           prepareForNextPrompt();
-          setPlaceholderIndex(Math.floor(Math.random() * PLACEHOLDER_COUNT));
         } catch (error) {
           showErrorNotification(t('promptField.saveError', { error: error instanceof Error ? error.message : String(error) }));
         }
@@ -958,9 +921,9 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
             return [t('commands.skill'), false];
           }
 
-          if (item.startsWith(SKILL_COMMAND_PREFIX)) {
-            const skillName = item.slice(SKILL_COMMAND_PREFIX.length);
-            const skill = skills.find((s) => s.name === skillName);
+          const skillCommand = parseSkillCommand(item);
+          if (skillCommand) {
+            const skill = skills.find((s) => s.name === skillCommand.skillName);
             if (skill) {
               return [skill.description, false];
             }
@@ -1064,7 +1027,9 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
             key: 'Ctrl-Shift-Enter',
             preventDefault: true,
             run: () => {
-              if (isMobile) return false;
+              if (isMobile) {
+                return false;
+              }
               handleSubmit();
               return true;
             },
@@ -1293,9 +1258,7 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
 
     useEffect(() => {
       if (promptBehavior.useVimBindings && !vimExtension) {
-        void import('@replit/codemirror-vim').then((module) => {
-          setVimExtension(module.vim());
-        });
+        void loadVimExtension().then(setVimExtension);
       }
     }, [promptBehavior.useVimBindings, vimExtension]);
 
@@ -1303,6 +1266,7 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
       () => [
         EDITOR_THEME_EXTENSION,
         ...getMarkdownEditorExtensions(promptBehavior.livePreview !== false),
+        placeholderExtension,
         promptBehavior.useVimBindings && vimExtension ? vimExtension : keymap.of([]),
         EditorView.domEventHandlers({
           paste: handlePaste,
@@ -1341,6 +1305,7 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
         promptBehavior.livePreview,
         promptBehavior.suggestionMode,
         promptBehavior.suggestionDelay,
+        placeholderExtension,
         vimExtension,
         question,
         historyMenuVisible,
@@ -1446,12 +1411,9 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
           style={editorMaximized ? ({ '--prompt-editor-font-size': `${expandedEditorFontSize}px` } as CSSProperties) : undefined}
         >
           <CodeMirror
-            ref={useCallback((instance: ReactCodeMirrorRef) => {
-              editorRef.current = instance;
-            }, [])}
+            ref={registerEditor}
             onChange={onChange}
             onBlur={handleBlur}
-            placeholder={question ? t('promptField.questionPlaceholder') : t(`promptField.placeholders.${placeholderIndex}`)}
             editable={!disabled}
             spellCheck={false}
             className={clsx(
@@ -1481,7 +1443,11 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
             )}
             {text.trim() && !isRecording && !processing && (
               <Tooltip content={isProcessing ? t('promptField.queueMessage') : t('promptField.sendMessage')}>
-                <button onClick={handleSubmit} disabled={disabled} className="hover:text-text-tertiary hover:bg-bg-tertiary rounded p-1 transition-all duration-200">
+                <button
+                  onClick={handleSubmit}
+                  disabled={disabled}
+                  className="hover:text-text-tertiary hover:bg-bg-tertiary rounded p-1 transition-all duration-200"
+                >
                   {isProcessing && !question ? <MdOutlineScheduleSend className="w-4 h-4" /> : <BiSend className="w-4 h-4" />}
                 </button>
               </Tooltip>
@@ -1509,12 +1475,13 @@ export const PromptField = forwardRef<PromptFieldRef, Props>(
                 <TaskActivityIndicator active />
               </span>
             )}
-            {processing && !disableCssStreamingAnimations && (
-              <CgSpinner className="w-4 h-4 animate-spin text-text-muted-light" />
-            )}
+            {processing && !disableCssStreamingAnimations && <CgSpinner className="w-4 h-4 animate-spin text-text-muted-light" />}
             {processing && (
               <Tooltip content={`${t('promptField.stopResponse')} (Ctrl+C)`}>
-                <button onClick={() => interruptResponse()} className="hover:text-text-tertiary hover:bg-bg-tertiary rounded p-1 transition-colors duration-200 ml-1">
+                <button
+                  onClick={() => interruptResponse()}
+                  className="hover:text-text-tertiary hover:bg-bg-tertiary rounded p-1 transition-colors duration-200 ml-1"
+                >
                   <MdStop className="w-4 h-4" />
                 </button>
               </Tooltip>

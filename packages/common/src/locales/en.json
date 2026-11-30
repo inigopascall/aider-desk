@@ -1,4 +1,23 @@
 {
+  "fileLink": {
+    "downloadTitle": "Download file",
+    "downloadPrompt": "Download this file?",
+    "download": "Download",
+    "copyPath": "Copy file path",
+    "openError": "Unable to open the file. It may be missing or inaccessible.",
+    "downloadError": "Unable to download the file. It may be missing or inaccessible.",
+    "copyError": "Unable to copy the file path.",
+    "readonly": "File downloads are unavailable in read-only mode. You can copy the file path."
+  },
+  "splitButton": {
+    "moreActions": "More actions"
+  },
+  "startup": {
+    "downloading": "Downloading application…",
+    "starting": "Starting application…",
+    "error": "Unable to load AiderDesk. Check your connection and try again.",
+    "retry": "Try again"
+  },
   "projectTrust": {
     "title": "Trust this project?",
     "warning": "This project contains agents, MCP servers, or extensions. They may run malicious code with your user permissions, access your files and credentials, or send data to external services.",
@@ -222,6 +241,11 @@
     "gitBranches": "Show Git Branches"
   },
   "common": {
+    "forkBeforeCompaction": "Fork before compaction",
+    "restoreContextFailed": "Unable to restore this compaction point. Its backup may be missing or unreadable.",
+    "autonomyManual": "Manual",
+    "autonomyGuided": "Guided",
+    "autonomyAutonomous": "Auto",
     "settings": "Settings",
     "cancel": "Cancel",
     "save": "Save",
@@ -340,6 +364,10 @@
         "3": ".env and .aider.conf.yaml are also read as they would with Aider"
       },
       "configureLater": "You can also do that later in the Settings.",
+      "modelTitle": "Choose your Aider model",
+      "modelDescription": "Choose the main model to use by default for new Aider tasks. Automatic picks an available model from your configured providers. You can change these defaults later in Settings → Aider.",
+      "advancedSettings": "Advanced settings (optional)",
+      "noModels": "No models are available yet. Go back to connect a provider, or continue with Automatic and configure a provider later in Settings.",
       "fineTuneTitle": "Fine-Tune Aider (Optional)",
       "fineTuneDescription": "Advanced users can configure additional Aider settings and environment variables. This step is completely optional and can be safely skipped.",
       "fineTuneNote": "Note: These settings are for advanced users who want to customize Aider's behavior. Most users can skip this step and configure these later in Settings if needed.",
@@ -437,7 +465,12 @@
     "pasteServerAs": "Paste your server as:\n\n{{example}}\n\nor\n\n{{exampleNoParent}}\n\nor\n\n{{exampleBare}}",
     "invalidConfig": "Invalid configuration",
     "emptyConfig": "Configuration cannot be empty",
-    "configHint": "You can add multiple servers at once by pasting a JSON object with multiple server configurations.\n\nYou can use ${projectDir} in env and args to reference the current project directory.",
+    "configHint": "You can add multiple servers at once by pasting a JSON object with multiple server configurations.\n\nYou can use ${projectDir} in env and args to reference the current project directory.\n\nAn optional \"scope\" property controls connector sharing (\"project\", \"task\", or \"global\").",
+    "additionalProperties": "Additional properties",
+    "scopeDescription": "controls how the server process is shared:",
+    "scopeProject": "project (default for command servers) — one process shared by the project's tasks and worktrees",
+    "scopeTask": "task — an isolated process per task/worktree, for working-directory-dependent servers",
+    "scopeGlobal": "global (default for url servers) — one process shared across all projects",
     "viewExamples": "View Examples"
   },
   "model": {
@@ -459,6 +492,21 @@
     "resetZoom": "Reset zoom"
   },
   "modelLibrary": {
+    "modalities": {
+      "label": "Modalities",
+      "input": "Input",
+      "inputTooltip": "Modalities the model can understand as input.",
+      "output": "Output",
+      "outputTooltip": "Modalities the model can generate as output.",
+      "text": "Text",
+      "image": "Image",
+      "audio": "Audio",
+      "video": "Video",
+      "pdf": "PDF",
+      "unknown": "Unknown modalities",
+      "unknownTooltip": "Model capabilities are unknown. Attachment validation is skipped.",
+      "description": "Image input means vision, not image generation. When metadata is unavailable, no modalities are selected and attachment validation is skipped. Editing these selections saves model-specific capabilities; unrelated settings do not override them. Empty selections explicitly declare no supported modalities."
+    },
     "enableVoiceControl": "Enable Voice Control",
     "enableVoiceControlOnlyOneInfo": "Only one provider can be enabled at a time.",
     "voiceControl": "Voice control",
@@ -539,6 +587,8 @@
     },
     "disableStreaming": "Disable streaming",
     "disableStreamingInfo": "Disables response streaming. Use this when the provider or model does not support streaming responses.",
+    "requireStreaming": "Require streaming",
+    "requireStreamingInfo": "Requires streaming for all requests, including background generation. Use this for models that reject non-streaming requests.",
     "disableToolCallStreaming": "Disable tool call streaming",
     "disableToolCallStreamingInfo": "Disables streaming of tool call input. Tool calls will still execute but their arguments won't be shown progressively.",
     "trackTokenUsage": "Track token usage",
@@ -667,6 +717,16 @@
     "getApiKeyLink": "Get LLM API key",
     "apiKey": "API Key"
   },
+  "atlasCloud": {
+    "getApiKeyLink": "Get Atlas Cloud API key",
+    "apiKey": "API Key"
+  },
+  "openLlm": {
+    "docsLink": "OpenLLM setup guide",
+    "baseUrl": "Base URL",
+    "apiKey": "API Key",
+    "apiKeyHint": "Leave the API key empty to use your signed-in local daemon. Use https://www.openllm.sh/v1 with an API key for the cloud."
+  },
   "zaiPlan": {
     "getApiKeyLink": "Get Z.AI API key",
     "apiKey": "API Key",
@@ -717,6 +777,7 @@
     "lmstudio": "LM Studio",
     "litellm": "LiteLLM",
     "llmapi": "LLM API",
+    "atlascloud": "Atlas Cloud",
     "minimax": "MiniMax",
     "mistral": "Mistral",
     "neuralwatt": "Neuralwatt",
@@ -724,6 +785,7 @@
     "openai": "OpenAI",
     "opencode": "OpenCode ZEN",
     "opencode-go": "OpenCode Go",
+    "openllm": "OpenLLM",
     "openai-compatible": "OpenAI Compatible",
     "openrouter": "OpenRouter",
     "requesty": "Requesty",
@@ -840,6 +902,20 @@
       "search": {
         "placeholder": "Search extensions..."
       },
+      "filters": "Filters",
+      "noReadme": "No README available for this extension.",
+      "source": {
+        "allSources": "All sources",
+        "official": "Official",
+        "community": "Community",
+        "custom": "Custom"
+      },
+      "sources": {
+        "title": "Manage sources",
+        "manage": "Manage sources",
+        "addRepository": "Add a repository",
+        "locked": "Locked"
+      },
       "capabilities": {
         "all": "All"
       },
@@ -857,8 +933,6 @@
       },
       "by": "by",
       "enabled": "Enabled",
-      "active": "Active",
-      "disabled": "Disabled",
       "projectSpecific": "Project",
       "totalInstalls": "Total installs",
       "hasDependencies": "Has dependencies",
@@ -900,7 +974,9 @@
         "title": "{{name}} Settings"
       },
       "expandReadme": "Expand README",
-      "collapseReadme": "Collapse README"
+      "collapseReadme": "Collapse README",
+      "active": "Active",
+      "disabled": "Disabled"
     },
     "hotkeys": {
       "projectHotkeys": "Project",
@@ -938,7 +1014,14 @@
       "pressKeysToRecord": "Press keys to record...",
       "startRecording": "Start Recording",
       "stopRecording": "Stop Recording",
-      "openEditor": "Open Editor"
+      "openEditor": "Open Editor",
+      "enterHotkey": "Enter hotkey...",
+      "hotkeyFormat": "Hotkey Format:",
+      "modKey": "Use 'mod' for Cmd (Mac) or Ctrl (Windows/Linux)",
+      "multipleKeys": "Separate multiple key combinations with commas",
+      "examples": "Examples: 'mod+w', 'ctrl+shift+t', 'alt+1,meta+1'",
+      "clickToRecord": "Click to record",
+      "recording": "Press keys..."
     },
     "gui": "Appearance",
     "voice": {
@@ -1026,6 +1109,10 @@
       "commitMessageModel": "Commit Message",
       "commitMessageModelTooltip": "Model used for generating commit messages",
       "inheritModel": "Inherit",
+      "compactionModel": "Compaction model",
+      "handoffModel": "Handoff model",
+      "useCurrentTaskModel": "Use task’s current model",
+      "contextModelTooltip": "Model used for manual and automatic compaction or handoff in Agent mode. Each type keeps its own selection. A different model must support the conversation’s context size and may not reuse cached input.",
       "defaultWorkingMode": "Default Working Mode",
       "defaultWorkingModeTooltip": "The default working mode for new tasks. Local works directly in the project directory, Worktree uses an isolated git worktree."
     },
@@ -1192,7 +1279,9 @@
         "discardTitle": "Discard changes to {{filename}}?",
         "discardConfirm": "Discard",
         "discardBody": "These changes have not been saved. Discarding will lose them permanently."
-      }
+      },
+      "includeRepoMap": "Include repository map",
+      "includeRepoMapTooltip": "Include the repository map from Aider in the agent's context. This can help the agent understand the project structure, but will increase token usage."
     },
     "aider": {
       "options": "Options",
@@ -1206,11 +1295,23 @@
       "envVarsDocumentation": "Check the documentation for environment variables at",
       "context": "Context",
       "addRuleFiles": "Add rule files from project's <file>.aider-desk/rules</file> directory as read-only files.",
-      "confirmBeforeEdit": "Confirm before editing files"
+      "confirmBeforeEdit": "Confirm before editing files",
+      "models": "Models",
+      "auto": "Auto",
+      "inherited": "Inherited",
+      "automaticModel": "Automatic",
+      "inheritMainModel": "Inherit from Main",
+      "globalSettings": "Global",
+      "additionalOptions": "Additional Aider options",
+      "addRuleFilesLabel": "Include project rule files",
+      "projectEnvironmentHint": "Project keys override matching global environment variables. Other global keys remain available."
     },
     "common": {
       "showSecrets": "Show Secrets",
-      "learnMore": "Learn more"
+      "learnMore": "Learn more",
+      "scopeGlobal": "Global",
+      "previousContext": "Previous context",
+      "nextContext": "Next context"
     },
     "notificationsEnabled": "Notifications enabled",
     "zoom": "Zoom level",
@@ -1397,6 +1498,8 @@
         "all": "All",
         "loading": "Loading memories...",
         "empty": "No memories found.",
+        "search": "Search",
+        "searchPlaceholder": "Filter memories by content...",
         "delete": "Delete",
         "deleteAllForProject": "Delete all for project",
         "deleteDialogTitle": "Delete memory",
@@ -1448,6 +1551,10 @@
       "turn": "Turn {{number}}",
       "userPrompt": "Your prompt",
       "assistantReply": "Last reply",
+      "info": "Information",
+      "warning": "Warning",
+      "error": "Error",
+      "goToLog": "Go to {{label}} log message",
       "emptyPreview": "No text preview",
       "goToMessage": "Go to {{label}} in turn {{number}}"
     },
@@ -1485,7 +1592,7 @@
     "appCrash": {
       "title": "Something went wrong",
       "message": "An unexpected error occurred and the application could not continue.",
-      "reportIssue": "Please, consider reporting an issue at <a>https://github.com/hotovo/aider-desk/issues</a>. Thank you.",
+      "reportIssue": "Please, consider reporting an issue at <a>https://github.com/magiksoft/aider-desk/issues</a>. Thank you.",
       "reload": "Reload",
       "details": "Error details",
       "copy": "Copy",
@@ -1530,7 +1637,8 @@
   "addFileDialog": {
     "title": "Add context files",
     "browse": "Browse files",
-    "readOnly": "Read-Only"
+    "readOnly": "Read-Only",
+    "dropFilesNotSupportedInBrowser": "Dropping local files is not supported in browser mode. Add files by entering their path instead."
   },
   "fileFinder": {
     "addPathTooltip": "Add path",
@@ -1563,12 +1671,21 @@
     "saveAllTooltip": "Save all open files",
     "savedAll": "Saved {{count}} files",
     "closeTab": "Close tab {{file}}",
+    "copyAbsolutePath": "Copy absolute path",
+    "copyRelativePath": "Copy relative path",
+    "openInExternal": "Open in external application",
+    "pathCopied": "Path copied to clipboard",
+    "fileTree": "Files",
+    "showFileTree": "Show file tree",
+    "hideFileTree": "Hide file tree",
+    "noProjectFiles": "No project files found",
     "discardTitle": "Discard unsaved changes?",
     "discard": "Discard",
     "discardMessage": "Your unsaved file changes will be lost.",
     "title": "Editor"
   },
   "contextFiles": {
+    "dropFilesNotSupportedInBrowser": "Dropping local files is not supported in browser mode. Add files by entering their path instead.",
     "renamedFrom": "Renamed from {{path}}",
     "workspaceTitle": "Workspace",
     "repositoryMappingFile": "Repository mapping file",
@@ -1676,6 +1793,8 @@
     "largeDiffMessage": "This file has {{count}} changed lines - loading the full diff may be slow.",
     "largeDiffLoad": "Load diff",
     "commentsPanel": "Change Requests",
+    "filesPanel": "Files",
+    "viewFiles": "View files",
     "noComments": "No change requests yet. Click on a line in the diff viewer to add one.",
     "editComment": "Edit",
     "removeComment": "Remove",
@@ -1694,7 +1813,12 @@
         "hint": "Tip: Add files here when using Aider tools or when you want file contents included in the prompt.",
         "includeContextFiles": "When 'Include Context Files' is enabled in agent settings, file contents are embedded directly in the prompt for immediate access."
       }
-    }
+    },
+    "rules": "Rule Files",
+    "disableRuleFile": "Disable rule file",
+    "enableRuleFile": "Enable rule file",
+    "disableAllRuleFiles": "Disable all rule files in folder",
+    "enableAllRuleFiles": "Enable all rule files in folder"
   },
   "modelSelector": {
     "mainModel": "Main model",
@@ -1737,7 +1861,8 @@
     "all": "All",
     "oauth": {
       "connect": "Connect",
-      "reopen": "Reopen",
+      "reopen": "Reopen sign-in",
+      "startOver": "Start over",
       "connected": "Connected with OAuth",
       "disconnect": "Disconnect",
       "authorizing": "Complete authentication in the opened browser window.",
@@ -1813,7 +1938,10 @@
       "segmentTokens": "Segment total: {{tokens}}",
       "scaledNote": "Segment sizes are estimates, scaled to the reported total.",
       "noBreakdown": "Breakdown not available yet"
-    }
+    },
+    "compactConversation": "Compact conversation",
+    "compact": "Compact",
+    "smartCompact": "Smart compact"
   },
   "commandOutput": {
     "command": "Command"
@@ -1828,6 +1956,9 @@
     "cacheReadTokens": "Cache Read Tokens"
   },
   "compaction": {
+    "smartResult": "Smart-compacted at level {{level}}: ~{{before}} → ~{{after}} tokens (saved ~{{saved}}).",
+    "smartTargetMissed": "Still above the {{threshold}}-token threshold after trying the maximum level.",
+    "smartHeadroomMissed": "Within the compaction threshold, but still above the {{target}}-token target after trying the maximum level.",
     "fileEdited": "File edited (context compacted)"
   },
   "thinkingAnswer": {
@@ -1858,7 +1989,7 @@
       "createTask": "Create task",
       "createSubtask": "Create subtask",
       "deleteTask": "Delete task",
-      "runPrompt": "Run prompt on task",
+      "runPrompt": "Run task",
       "searchTask": "Search task:",
       "inTask": "in",
       "searchTaskNoMatches": "No matches found.",
@@ -2031,7 +2162,7 @@
     "oldValue": "Old Value",
     "newValue": "New Value",
     "error": "Error: {{message}}",
-    "reportIssue": "Please report an issue in https://github.com/hotovo/aider-desk/issues.",
+    "reportIssue": "Please report an issue in https://github.com/magiksoft/aider-desk/issues.",
     "sideBySide": "Side by Side",
     "unified": "Unified",
     "compact": "Compact",
@@ -2048,35 +2179,33 @@
     "voiceUnavailable": "Microphone access not available. The browser's MediaDevices API is not supported in this context. Use HTTPS or localhost.",
     "savePrompt": "Save Prompt",
     "saveError": "Failed to save prompt: {{error}}",
-    "autonomyManual": "Manual",
     "autonomyManualTooltip": "Manual mode: Every tool execution and plan requires your explicit approval before proceeding. Best for unfamiliar codebases or risky operations.",
-    "autonomyGuided": "Guided",
     "autonomyGuidedTooltip": "Guided mode: The agent plans before acting and waits for your approval before executing changes. Tool executions are auto-approved. Best for everyday development.",
-    "autonomyAutonomous": "Auto",
     "autonomyAutonomousTooltip": "Autonomous mode: The agent plans and executes without interruption until the task is complete. Best for trusted tasks where you want to step away.",
     "autonomyLockTooltip": "Locking keeps the current autonomy mode for newly created tasks",
     "placeholders": {
-      "0": "Update the UserValidator class to add email format validation...",
-      "1": "Fix the memory leak in DataProcessor.processBatch() by closing...",
-      "2": "Add error handling to PaymentService.chargeCard() with proper...",
-      "3": "Create a React component UserProfileCard with props interface...",
-      "4": "Optimize the SQL query in UserRepository.findByEmail() by adding...",
-      "5": "Add unit tests for AuthController.login() using Jest and...",
-      "6": "Implement the missing handleResize() method in ChartComponent...",
-      "7": "Update package.json to add TypeScript dependency and configure...",
-      "8": "Add input validation to ContactForm's handleSubmit function...",
-      "9": "Fix the bug in calculateTotal() where decimal values are being...",
-      "10": "Add logging to API middleware using Winston for request...",
-      "11": "Create a Dockerfile for Node.js application with multi-stage...",
-      "12": "Add rate limiting middleware to /api/users endpoint using...",
-      "13": "Implement the missing deleteTodo() function in TodoService...",
-      "14": "Add TypeScript interfaces for API response objects in...",
-      "15": "Fix the CSS issue where mobile menu is not displaying...",
-      "16": "Add environment variable validation using dotenv and...",
-      "17": "Create database migration to add 'last_login' column to...",
-      "18": "Add error boundaries to React app to catch component...",
-      "19": "Implement pagination logic in ProductList's fetchProducts..."
+      "0": "Fix the failing test in auth.service.spec.ts and explain the root cause...",
+      "1": "Review my last commit for bugs and suggest improvements...",
+      "2": "/handoff implement the unit tests",
+      "3": "/compact make sure to remember the updated authentication flow",
+      "4": "Investigate this stack trace, find the root cause, and fix it...",
+      "5": "/skill:code-review-excellence last commit",
+      "6": "/create-agent create new agent that will be used to perform code reviews",
+      "7": "/create-extension I want to have an extension in this project that will...",
+      "8": "/create-extension let's build the following workflow for my use case: ...",
+      "9": "Add src/api to context read-only and analyze the auth flow...",
+      "10": "Build a custom command that lints and auto-fixes on save...",
+      "11": "Implement dark mode with system preference detection...",
+      "12": "Update dependencies to latest and fix breaking changes...",
+      "13": "Add rate limiting middleware to /api/users...",
+      "14": "Attach a screenshot and recreate this UI as a React component...",
+      "15": "Write a migration adding last_login to the users table...",
+      "16": "Optimize the slow query in findByEmail and add an index...",
+      "17": "Set up a GitHub Actions workflow for typecheck and tests...",
+      "18": "Generate JSDoc for the public API in src/services/...",
+      "19": "Fix the CORS error when calling the API from the frontend..."
     },
+    "chatPlaceholder": "Reply, refine, or queue a follow-up...",
     "questionPlaceholder": "...or suggest something else",
     "queueTitle": "Queued Prompts",
     "queuedPrompt": "Queued",
@@ -2105,7 +2234,12 @@
     "restoreEditorSize": "Restore editor size",
     "expandEditor": "Expand editor",
     "pastedImage": "Pasted image {{index}}",
-    "closeEditor": "Close editor"
+    "closeEditor": "Close editor",
+    "autonomyManual": "Manual",
+    "autonomyGuided": "Guided",
+    "autonomyAutonomous": "Auto",
+    "savePromptDescription": "Save prompt without executing",
+    "handoffError": "Handoff failed: {{error}}"
   },
   "agentProfiles": {
     "title": "Agents",
@@ -2121,7 +2255,8 @@
     "model": "Model",
     "selectProfile": "Select...",
     "useAsProjectDefault": "Use as project default",
-    "loadError": "Agent profile failed to load: {{filePath}}. Any previously loaded version stays in use until the file is fixed. {{message}}"
+    "loadError": "Agent profile failed to load: {{filePath}}. Any previously loaded version stays in use until the file is fixed. {{message}}",
+    "infoTooltip": "Agents control which model and tools the AI uses for your tasks — switch between them or set one as the project default. You can also just ask the AI directly to create a new agent profile for you."
   },
   "projectBar": {
     "editFormatTooltip": "This is the format used for editing code. Changing it might cause the model to not perform as expected.",
@@ -2256,6 +2391,7 @@
       "costBreakdown": "Cost Breakdown",
       "messageBreakdown": "Message Breakdown",
       "modelUsageDistribution": "Model Usage Distribution",
+      "modelCostDistribution": "Model Cost Distribution",
       "inputTokens": "Input Tokens",
       "outputTokens": "Output Tokens",
       "noData": "No data available for the selected period",
@@ -2292,6 +2428,10 @@
     "copyOutput": "Copy terminal output to prompt",
     "minimize": "Minimize terminal",
     "addTerminal": "Add new terminal"
+  },
+  "projectTabs": {
+    "confirmCloseTitle": "Close Project",
+    "confirmCloseMessage": "Are you sure you want to close \"{{project}}\"?"
   },
   "contextMenu": {
     "copy": "Copy",
@@ -2355,7 +2495,9 @@
     "dropToSubtask": "Make subtask",
     "deleteConfirmWithSubtasks": "This task has {{count}} subtask(s). Delete anyway?",
     "highlightTask": "Highlight task",
-    "removeHighlight": "Remove highlight"
+    "removeHighlight": "Remove highlight",
+    "search": "Search tasks",
+    "searchPlaceholder": "Search tasks..."
   },
   "taskInfo": {
     "createdAt": "Created at",
@@ -2527,6 +2669,9 @@
     "caCertPathPlaceholder": "/path/to/ca.pem"
   },
   "git": {
+    "conflictsDescription": "Conflicts detected in the following files. Resolve them manually or use the AI agent to help.",
+    "smartCheckout": "Smart Checkout",
+    "smartCheckoutMessage": "Your local changes prevent switching to {{branch}}. Smart Checkout temporarily stashes tracked and untracked changes, switches branches, and reapplies your changes. Some changes may become unstaged. If conflicts occur, you can resolve them on the destination branch.",
     "askpass": {
       "passwordTitle": "Git Authentication",
       "usernameTitle": "Git Username",
@@ -2597,6 +2742,7 @@
     "behindCommits_other": "{{count}} commits behind",
     "recentBranches": "Recent",
     "checkoutBranch": "Checkout '{{branch}}'",
+    "copyBranchName": "Copy branch name",
     "newBranchFrom": "New branch from '{{branch}}'...",
     "createWorktreeFrom": "Create worktree from '{{branch}}'",
     "mergeBranchInto": "Merge '{{branch}}' into '{{current}}'",

@@ -78,6 +78,7 @@ vi.mock('@/task/aider-manager', () => ({
     start = vi.fn();
     stop = vi.fn();
     dispose = vi.fn();
+    sendUpdateAiderModels = vi.fn();
   },
 }));
 
@@ -128,6 +129,8 @@ vi.mock('uuid', () => ({
 
 import { Task } from '../task';
 
+const dispatchEvent = vi.fn().mockResolvedValue(undefined);
+
 describe('Task - initWorktree post-create command', () => {
   const baseDir = '/test/project';
   const worktreePath = '/test/project/.aider-desk/tasks/test-task-id/worktree';
@@ -136,6 +139,11 @@ describe('Task - initWorktree post-create command', () => {
   let mockProject: any;
   let mockGitManager: any;
   let addLogMessageSpy: any;
+  const eventManager = {
+    sendAskQuestion: vi.fn(),
+    sendQuestionAnswered: vi.fn(),
+    sendTaskInitialized: vi.fn(),
+  };
 
   const createTask = (taskSettings: Record<string, unknown>) =>
     new Task(
@@ -148,12 +156,12 @@ describe('Task - initWorktree post-create command', () => {
       { getProfile: vi.fn(() => null) } as any,
       {} as any,
       {} as any,
-      {} as any,
+      eventManager as unknown as ConstructorParameters<typeof Task>[9],
       {} as any,
       mockGitManager,
       {} as any,
       {} as any,
-      { isInitialized: vi.fn(() => false) } as any,
+      { isInitialized: vi.fn(() => false), dispatchEvent } as any,
       {} as any,
       {
         workingMode: 'local',
@@ -172,6 +180,7 @@ describe('Task - initWorktree post-create command', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    dispatchEvent.mockReset().mockResolvedValue(undefined);
     execWithShellPathMock.mockReset();
 
     mockProject = {
@@ -247,5 +256,244 @@ describe('Task - initWorktree post-create command', () => {
     await (t as any).initWorktree();
 
     expect(execWithShellPathMock).not.toHaveBeenCalled();
+  });
+
+  it('dispatches creation after symlinks and the legacy command finish', async () => {
+    const order: string[] = [];
+    mockGitManager.createSymlinks.mockImplementation(async () => {
+      order.push('symlinks');
+    });
+    execWithShellPathMock.mockImplementation(async () => {
+      order.push('command');
+      return { stdout: '', stderr: '' };
+    });
+    dispatchEvent.mockImplementationOnce(async () => {
+      order.push('hook');
+    });
+    const t = prepareTask({ worktreeSymlinkFolders: ['node_modules'], worktreePostCreateCommand: 'npm install' });
+
+    await (t as unknown as { initWorktree(): Promise<void> }).initWorktree();
+
+    expect(order).toEqual(['symlinks', 'command', 'hook']);
+    expect(dispatchEvent).toHaveBeenCalledWith(
+      'onWorktreeCreated',
+      {
+        task: t.task,
+        worktree: t.task.worktree,
+      },
+      mockProject,
+      t,
+    );
+  });
+
+  it('completes init without creating worktree and keeps load() unblocked while onWorktreeCreated asks a question', async () => {
+    const t = prepareTask({});
+    t.task.workingMode = 'worktree';
+    t.task.currentMode = 'agent';
+    mockGitManager.getTaskWorktree = vi.fn().mockResolvedValue(null);
+    const updateAutocompletionData = vi.fn().mockResolvedValue(undefined);
+    Object.assign(t, {
+      loadContext: vi.fn().mockResolvedValue(undefined),
+      shouldStartAider: vi.fn().mockResolvedValue(false),
+      updateContextInfo: vi.fn().mockResolvedValue(undefined),
+      updateAutocompletionData,
+      sendContextFilesUpdated: vi.fn().mockResolvedValue(undefined),
+      sendUpdatedFilesUpdated: vi.fn().mockResolvedValue(undefined),
+      sendTaskGitStatusUpdated: vi.fn().mockResolvedValue(undefined),
+      getContextFiles: vi.fn().mockResolvedValue([]),
+      getTodos: vi.fn().mockResolvedValue([]),
+      contextManager: {
+        getContextMessagesData: vi.fn().mockReturnValue([]),
+        removeMissingFiles: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    const question = { baseDir, taskId: t.taskId, text: 'Set up the worktree?', defaultAnswer: 'y' };
+    const hookAnswer = vi.fn();
+    dispatchEvent.mockImplementation(async (name: string, event: unknown) => {
+      if (name === 'onWorktreeCreated') {
+        const [answer] = await t.askQuestion(question);
+        hookAnswer(answer);
+      }
+      return event;
+    });
+
+    await t.init();
+    expect(t.isInitialized()).toBe(true);
+    expect(eventManager.sendTaskInitialized).toHaveBeenCalledWith(t.task);
+    expect(mockGitManager.createWorktree).not.toHaveBeenCalled();
+
+    await expect(t.load()).resolves.toMatchObject({ question: null, workingMode: 'worktree' });
+    await vi.waitFor(() => expect(eventManager.sendAskQuestion).toHaveBeenCalledWith(question));
+    expect(hookAnswer).not.toHaveBeenCalled();
+
+    await expect(t.load()).resolves.toMatchObject({ question, workingMode: 'worktree' });
+
+    await t.answerQuestion('y');
+    await vi.waitFor(() => expect(hookAnswer).toHaveBeenCalledWith('y'));
+    expect(mockGitManager.createWorktree).toHaveBeenCalledOnce();
+    await expect(t.load()).resolves.toMatchObject({ question: null });
+  });
+
+  it('waits for an in-flight manual switch to worktree before proceeding', async () => {
+    const t = prepareTask({});
+    Object.assign(t, {
+      initialized: true,
+      waitForCurrentPromptToFinish: vi.fn().mockResolvedValue(undefined),
+      updateTask: vi.fn().mockResolvedValue(undefined),
+      sendUpdatedFilesUpdated: vi.fn().mockResolvedValue(undefined),
+      sendSkillsUpdated: vi.fn().mockResolvedValue(undefined),
+      updateAutocompletionData: vi.fn().mockResolvedValue(undefined),
+    });
+    mockGitManager.getTaskWorktree = vi.fn().mockResolvedValue(null);
+
+    let finishHook!: () => void;
+    dispatchEvent.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishHook = resolve;
+        }),
+    );
+
+    const switching = t.switchToWorktreeWorkingMode();
+    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('onWorktreeCreated', expect.anything(), mockProject, t));
+
+    let workspaceReady = false;
+    const waiting = (t as unknown as { ensureWorktreeCreated(): Promise<void> }).ensureWorktreeCreated().then(() => {
+      workspaceReady = true;
+    });
+
+    await Promise.resolve();
+    expect(workspaceReady).toBe(false);
+
+    finishHook();
+    await Promise.all([switching, waiting]);
+    expect(workspaceReady).toBe(true);
+  });
+
+  it('does not dispatch creation when reusing a worktree', async () => {
+    const t = prepareTask({});
+    Object.assign(t, {
+      waitForCurrentPromptToFinish: vi.fn().mockResolvedValue(undefined),
+      updateTask: vi.fn().mockResolvedValue(undefined),
+      sendUpdatedFilesUpdated: vi.fn().mockResolvedValue(undefined),
+      updateAutocompletionData: vi.fn().mockResolvedValue(undefined),
+    });
+    mockGitManager.getTaskWorktree = vi.fn().mockResolvedValue({ path: worktreePath });
+
+    await t.switchToWorktreeWorkingMode();
+
+    expect(dispatchEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch creation if creating the worktree fails', async () => {
+    const t = prepareTask({});
+    mockGitManager.createWorktree.mockRejectedValueOnce(new Error('creation failed'));
+
+    await expect((t as unknown as { initWorktree(): Promise<void> }).initWorktree()).rejects.toThrow('creation failed');
+
+    expect(dispatchEvent).not.toHaveBeenCalled();
+  });
+
+  const prepareMergeTask = () => {
+    const t = prepareTask({});
+    t.task.worktree = { path: worktreePath, branch: worktreeBranch, baseBranch: 'main' };
+    Object.assign(t, {
+      waitForCurrentPromptToFinish: vi.fn().mockResolvedValue(undefined),
+      saveTask: vi.fn().mockResolvedValue(undefined),
+      updateTask: vi.fn().mockResolvedValue(undefined),
+      updateAutocompletionData: vi.fn().mockResolvedValue(undefined),
+      sendUpdatedFilesUpdated: vi.fn().mockResolvedValue(undefined),
+      sendTaskGitStatusUpdated: vi.fn().mockResolvedValue(undefined),
+    });
+    mockGitManager.mergeWorktreeToMainWithUncommitted = vi.fn().mockResolvedValue({ timestamp: 1 });
+    mockGitManager.mergeWorktreeToWorktree = vi.fn().mockResolvedValue(undefined);
+    mockGitManager.getRebaseState = vi.fn().mockResolvedValue({ inProgress: false });
+    return t;
+  };
+
+  it.each([false, true])('dispatches after merging to the project (squash: %s)', async (squash) => {
+    const t = prepareMergeTask();
+
+    await t.mergeWorktreeToMain(squash, 'develop', 'Test merge');
+
+    expect(dispatchEvent).toHaveBeenCalledWith(
+      'onWorktreeMerged',
+      {
+        task: t.task,
+        worktree: t.task.worktree,
+        targetPath: baseDir,
+        targetBranch: 'develop',
+        squash,
+        includeUncommitted: true,
+      },
+      mockProject,
+      t,
+    );
+    expect(mockGitManager.mergeWorktreeToMainWithUncommitted.mock.invocationCallOrder[0]).toBeLessThan(dispatchEvent.mock.invocationCallOrder[0]);
+  });
+
+  it('dispatches merge before switching to local mode', async () => {
+    const t = prepareMergeTask();
+
+    await t.switchToLocalWorkingMode({ mergeBeforeSwitch: true });
+
+    expect(dispatchEvent).toHaveBeenCalledWith(
+      'onWorktreeMerged',
+      expect.objectContaining({
+        targetPath: baseDir,
+        targetBranch: 'main',
+        squash: false,
+      }),
+      mockProject,
+      t,
+    );
+    expect(dispatchEvent.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(t.updateTask).mock.invocationCallOrder[0]);
+  });
+
+  it.each([false, true])('dispatches after a worktree-to-worktree merge (uncommitted: %s)', async (includeUncommitted) => {
+    const t = prepareMergeTask();
+
+    await t.mergeWorktreeToWorktree('/target', includeUncommitted);
+
+    expect(dispatchEvent).toHaveBeenCalledWith(
+      'onWorktreeMerged',
+      {
+        task: t.task,
+        worktree: t.task.worktree,
+        targetPath: '/target',
+        squash: false,
+        includeUncommitted,
+      },
+      mockProject,
+      t,
+    );
+  });
+
+  it('does not dispatch after a failed merge to the project', async () => {
+    const t = prepareMergeTask();
+    mockGitManager.mergeWorktreeToMainWithUncommitted.mockRejectedValueOnce(new Error('merge failed'));
+
+    await t.mergeWorktreeToMain(false);
+
+    expect(dispatchEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch after a failed merge when switching to local mode', async () => {
+    const t = prepareMergeTask();
+    mockGitManager.mergeWorktreeToMainWithUncommitted.mockRejectedValueOnce(new Error('merge failed'));
+
+    await expect(t.switchToLocalWorkingMode({ mergeBeforeSwitch: true })).rejects.toThrow('merge failed');
+
+    expect(dispatchEvent).not.toHaveBeenCalled();
+    expect(t.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch after a failed worktree-to-worktree merge', async () => {
+    const t = prepareMergeTask();
+    mockGitManager.mergeWorktreeToWorktree.mockRejectedValueOnce(new Error('merge failed'));
+
+    await expect(t.mergeWorktreeToWorktree('/target')).rejects.toThrow('merge failed');
+
+    expect(dispatchEvent).not.toHaveBeenCalled();
   });
 });

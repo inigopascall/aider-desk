@@ -1,0 +1,13 @@
+diff --git a/node_modules/@ai-sdk/alibaba/dist/index.js b/node_modules/@ai-sdk/alibaba/dist/index.js
+index 4646e22..3f26641 100644
+--- a/node_modules/@ai-sdk/alibaba/dist/index.js
++++ b/node_modules/@ai-sdk/alibaba/dist/index.js
+@@ -201,7 +201,7 @@ function convertToAlibabaChatMessages({ prompt, cacheControlValidator, preserveT
+ 						type: "text",
+ 						text,
+ 						cache_control: messageCacheControl
+-					}] : text || null,
++					}] : text || "",
+ 					...reasoningContent.length > 0 ? { reasoning_content: reasoningContent } : {},
+ 					tool_calls: toolCalls.length > 0 ? toolCalls : void 0
+ 				});

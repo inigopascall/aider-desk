@@ -1,8 +1,15 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { BranchInfo } from '@common/types';
 
 import { GitBranchesPopup } from '../GitBranchesPopup';
+
+import { useApi } from '@/contexts/ApiContext';
+import { createMockApi } from '@/__tests__/mocks/api';
+
+vi.mock('@/contexts/ApiContext', () => ({
+  useApi: vi.fn(),
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -45,11 +52,78 @@ const pressKey = (key: string, target?: Node | null) => {
 const getSearchInput = () => screen.getByPlaceholderText('git.searchBranches');
 
 describe('GitBranchesPopup', () => {
+  const api = createMockApi();
+
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useApi).mockReturnValue(api);
   });
 
   const renderPopup = (props: Partial<PopupProps> = {}) => render(<GitBranchesPopup {...defaultProps} {...props} />);
+
+  it.each([false, true])('copies the full branch name in worktree mode %s', (worktreeMode) => {
+    renderPopup({ worktreeMode, branches: [makeBranch({ name: 'origin/feature-x', isRemote: true })] });
+    fireEvent.change(getSearchInput(), { target: { value: 'feature-x' } });
+    openSubmenuFor('feature-x');
+
+    fireEvent.click(screen.getByText('git.copyBranchName'));
+
+    expect(api.writeToClipboard).toHaveBeenCalledWith('origin/feature-x');
+    expect(screen.queryByText('git.copyBranchName')).not.toBeInTheDocument();
+  });
+
+  it('keeps cached branches visible without a loading indicator beside search', () => {
+    const { rerender } = renderPopup({ loading: true });
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByText('feature-x')).toBeInTheDocument();
+
+    rerender(<GitBranchesPopup {...defaultProps} loading={false} />);
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByText('feature-x')).toBeInTheDocument();
+  });
+
+  it('shows the initial loading state instead of the empty branch message', () => {
+    renderPopup({ loading: true, branches: [] });
+
+    expect(screen.getByRole('status')).toHaveTextContent('common.loading');
+    expect(screen.queryByText('git.noBranchesFound')).not.toBeInTheDocument();
+  });
+
+  describe('submenu positioning', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it.each([
+      { viewportWidth: 800, viewportHeight: 600, rowLeft: 100, rowRight: 300, rowTop: 100, menuWidth: 240, menuHeight: 180, left: 302, top: 97 },
+      { viewportWidth: 600, viewportHeight: 400, rowLeft: 300, rowRight: 580, rowTop: 350, menuWidth: 240, menuHeight: 180, left: 54, top: 212 },
+      { viewportWidth: 320, viewportHeight: 240, rowLeft: 10, rowRight: 310, rowTop: 200, menuWidth: 240, menuHeight: 180, left: 8, top: 52 },
+      { viewportWidth: 200, viewportHeight: 120, rowLeft: 0, rowRight: 200, rowTop: 100, menuWidth: 184, menuHeight: 104, left: 8, top: 8 },
+    ])(
+      'keeps the submenu in a $viewportWidth × $viewportHeight viewport',
+      ({ viewportWidth, viewportHeight, rowLeft, rowRight, rowTop, menuWidth, menuHeight, left, top }) => {
+        vi.stubGlobal('innerWidth', viewportWidth);
+        vi.stubGlobal('innerHeight', viewportHeight);
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+          return this.classList.contains('fixed') ? new DOMRect(0, 0, menuWidth, menuHeight) : new DOMRect(rowLeft, rowTop, rowRight - rowLeft, 22);
+        });
+
+        renderPopup();
+        openSubmenuFor('feature-x');
+
+        const menu = screen.getByText('git.checkoutBranch').closest('button')?.parentElement;
+        expect(menu).toHaveStyle({ left: `${left}px`, top: `${top}px` });
+        expect(menu).toHaveClass('overflow-y-auto', 'max-w-[calc(100vw-16px)]', 'max-h-[calc(100dvh-16px)]');
+
+        vi.stubGlobal('innerHeight', viewportHeight + 200);
+        fireEvent(window, new Event('resize'));
+        expect(menu).toHaveStyle({ top: `${Math.max(8, Math.min(rowTop - 3, viewportHeight + 200 - menuHeight - 8))}px` });
+      },
+    );
+  });
 
   describe('local mode', () => {
     it('shows checkout actions in the branch submenu', () => {

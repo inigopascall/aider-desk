@@ -71,18 +71,7 @@ type Props = {
   showActivityIndicator?: boolean;
 };
 
-export const MessageBar = ({
-  className,
-  content,
-  usageReport,
-  message,
-  remove,
-  redo,
-  edit,
-  onFork,
-  onRemoveUpTo,
-  showActivityIndicator = false,
-}: Props) => {
+export const MessageBar = ({ className, content, usageReport, message, remove, redo, edit, onFork, onRemoveUpTo, showActivityIndicator = false }: Props) => {
   const { t } = useTranslation();
   const api = useApi();
   const quickChat = useQuickChat();
@@ -140,7 +129,7 @@ export const MessageBar = ({
       response?.timestamp ?? assistantGroup?.toolMessages.find((tool) => tool.timestamp !== undefined)?.timestamp ?? message.timestamp,
     );
     const reports = assistantGroup
-      ? [assistantGroup.responseMessage.usageReport, ...assistantGroup.toolMessages.map((tool) => tool.usageReport)]
+      ? [assistantGroup.responseMessage?.usageReport, ...assistantGroup.toolMessages.map((tool) => tool.usageReport)]
       : response
         ? [usageReport ?? response.usageReport]
         : [];
@@ -263,7 +252,6 @@ export const MessageBar = ({
         <ExtensionComponentWrapper placement="task-message-bar" additionalProps={additionalProps} />
         {usageReport && <UsageInfo usageReport={usageReport} className="mt-[4px]" />}
         {bookmarkTaskId && (
-
           <IconButton
             icon={bookmarked ? <MdBookmark className="w-4 h-4" /> : <MdBookmarkBorder className="w-4 h-4" />}
             onClick={() => toggleBookmark(bookmarkTaskId, message.id, bookmarkLabel)}

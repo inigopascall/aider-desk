@@ -15,7 +15,15 @@ import {
   UncommittedFiles,
 } from '@common/types';
 
-import type { QuestionOptions, SmartCompactionOptions, SmartCompactionResult, TaskContext, ResponseMessage } from '@common/extensions';
+import type {
+  ContextGenerationOptions,
+  ContextGenerationResult,
+  QuestionOptions,
+  SmartCompactionOptions,
+  SmartCompactionResult,
+  TaskContext,
+  ResponseMessage,
+} from '@common/extensions';
 import type { z } from 'zod';
 import type { Task } from '@/task';
 
@@ -52,6 +60,10 @@ export class TaskContextImpl implements TaskContext {
 
   async addContextMessage(message: ContextMessage, updateContextInfo = false): Promise<void> {
     await this.task.addContextMessage(message, updateContextInfo);
+  }
+
+  async activateSkill(skillName: string) {
+    return this.task.activateSkill(skillName);
   }
 
   async removeMessage(messageId: string): Promise<void> {
@@ -115,6 +127,10 @@ export class TaskContextImpl implements TaskContext {
 
   getTaskDir(): string {
     return this.task.getTaskDir();
+  }
+
+  getTaskDataDir(): string {
+    return this.task.getTaskDataDir();
   }
 
   async getAddableFiles(searchRegex?: string): Promise<string[]> {
@@ -228,6 +244,14 @@ export class TaskContextImpl implements TaskContext {
     return this.task.generateObject(modelId, systemPrompt, prompt, schema);
   }
 
+  async generateTextFromContext(prompt: string, options?: ContextGenerationOptions): Promise<ContextGenerationResult<string>> {
+    return this.task.generateTextFromContext(prompt, options);
+  }
+
+  async generateObjectFromContext<T>(prompt: string, schema: z.ZodType<T>, options?: ContextGenerationOptions): Promise<ContextGenerationResult<T>> {
+    return this.task.generateObjectFromContext(prompt, schema, options);
+  }
+
   // User Interaction
 
   async askQuestion(text: string, options?: QuestionOptions): Promise<string> {
@@ -246,8 +270,8 @@ export class TaskContextImpl implements TaskContext {
     return this.task.answerQuestion(answer, userInput);
   }
 
-  addLogMessage(level: 'info' | 'error' | 'warning', message?: string): void {
-    this.task.addLogMessage(level, message);
+  addLogMessage(level: 'info' | 'error' | 'warning', message?: string, persistent = false): void {
+    this.task.addLogMessage(level, message, false, undefined, undefined, persistent);
   }
 
   addLoadingMessage(message?: string, finished?: boolean): void {

@@ -19,7 +19,7 @@ import {
 } from '@common/agent';
 import { z } from 'zod';
 
-import { ContextFile, ContextMemoryMode, ContextMessage, PromptContext, UsageReportData } from './context';
+import { JSONValue, ContextFile, ContextMemoryMode, ContextMessage, PromptContext, UsageReportData } from './context';
 
 import type { TaskNavigationSettings } from './task-navigation';
 import type { RepositoryMappingsSettings } from './repository-mappings';
@@ -426,14 +426,22 @@ export interface CommandOutputData {
 
 export type LogLevel = 'info' | 'warning' | 'error' | 'loading';
 
+export interface LogAction {
+  id: string;
+  data?: JSONValue;
+  alternativeActions?: LogAction[];
+}
+
 export interface LogData {
+  id?: string;
+  persistent?: boolean;
   baseDir: string;
   taskId: string;
   level: LogLevel;
   message?: string;
   finished?: boolean;
   promptContext?: PromptContext;
-  actionIds?: string[];
+  actions?: LogAction[];
   timestamp?: number;
 }
 
@@ -529,6 +537,7 @@ export interface UpdatedFile {
   commitMessage?: string;
   hasConflicts?: boolean;
   isUntracked?: boolean;
+  isDeleted?: boolean;
 }
 
 export interface UpdatedFilesUpdatedData {
@@ -616,7 +625,23 @@ export interface WindowState {
   isMaximized: boolean;
 }
 
+export const AiderSettingsSchema = z.object({
+  options: z.string(),
+  environmentVariables: z.string(),
+  addRuleFiles: z.boolean(),
+  autoCommits: z.boolean(),
+  cachingEnabled: z.boolean(),
+  watchFiles: z.boolean(),
+  confirmBeforeEdit: z.boolean(),
+  mainModel: z.string().nullable().optional(),
+  weakModel: z.string().nullable().optional(),
+  architectModel: z.string().nullable().optional(),
+});
+
+export type AiderSettingsData = z.infer<typeof AiderSettingsSchema>;
+
 export const ProjectSettingsSchema = z.object({
+  aider: AiderSettingsSchema.partial().optional(),
   // @deprecated: These properties are deprecated in favor of task-level settings
   // They are kept for backward compatibility and as defaults for new tasks
   mainModel: z.string(),
@@ -975,6 +1000,8 @@ export interface TaskSettings {
   taskNameModel?: string | null;
   taskStateModel?: string | null;
   commitMessageModel?: string | null;
+  compactionModel?: string | null;
+  handoffModel?: string | null;
   defaultWorkingMode: WorkingMode;
   defaultTaskMode?: Mode | 'last';
   defaultProjectMode?: Mode;
@@ -990,7 +1017,7 @@ export interface MemoryConfig {
 }
 
 export interface ExtensionsConfig {
-  repositories: string[];
+  customRepositories: string[];
   disabled: string[];
 }
 
@@ -1029,15 +1056,7 @@ export interface SettingsData {
   messageViewMode?: MessageViewMode;
   showMessageMap?: boolean;
   showContextUsageBar?: boolean;
-  aider: {
-    options: string;
-    environmentVariables: string;
-    addRuleFiles: boolean;
-    autoCommits: boolean;
-    cachingEnabled: boolean;
-    watchFiles: boolean;
-    confirmBeforeEdit: boolean;
-  };
+  aider: AiderSettingsData;
   preferredModels: string[];
 
   llmProviders: {
@@ -1238,12 +1257,31 @@ export interface McpTool {
   inputSchema: McpToolInputSchema;
 }
 
+export enum McpServerScope {
+  /** One connector per task working directory. Use for working-directory-dependent servers to keep worktree tasks isolated. */
+  Task = 'task',
+  /** One connector shared by all tasks of the same project, including worktree tasks. Must be set explicitly; it is not the default. */
+  Project = 'project',
+  /** One connector shared across all projects (default for remote url servers). */
+  Global = 'global',
+}
+
 export interface McpServerConfig {
   command?: string;
   args?: string[];
   env?: Readonly<Record<string, string>>;
   url?: string;
   headers?: Readonly<Record<string, string>>;
+  /**
+   * Connector sharing scope. When omitted, a stdio server defaults to the task working directory (one
+   * process per task directory, so worktree tasks are isolated), falling back to the project directory
+   * when there is no task directory, and to the global pool (with no cwd override) when there is neither.
+   * A remote (url) server without placeholders defaults to `Global`. Set `Project` to share one process
+   * across all of a project's tasks and worktrees (cwd is the project directory), `Task` to force
+   * per-task isolation, or `Global` to share across projects. Placeholders such as `${taskDir}` and
+   * `${projectDir}` are honored. An explicit value always wins.
+   */
+  scope?: McpServerScope;
 }
 
 export enum McpOAuthStatus {
@@ -1273,7 +1311,26 @@ export enum FileWriteMode {
   CreateOnly = 'create_only',
 }
 
+export enum ModelModality {
+  Text = 'text',
+  Image = 'image',
+  Audio = 'audio',
+  Video = 'video',
+  Pdf = 'pdf',
+}
+
+export interface ModelModalities {
+  input: ModelModality[];
+  output: ModelModality[];
+}
+
+export const DEFAULT_MODEL_MODALITIES: ModelModalities = {
+  input: [ModelModality.Text],
+  output: [ModelModality.Text],
+};
+
 export interface ModelInfo {
+  modalities?: ModelModalities;
   maxInputTokens?: number;
   maxOutputTokens?: number;
   inputCostPerToken?: number;
@@ -1291,7 +1348,7 @@ export interface TaskContext {
 }
 
 export interface TaskStateData {
-  messages: (ResponseCompletedData | UserMessageData | ToolData)[];
+  messages: (ResponseCompletedData | UserMessageData | ToolData | LogData)[];
   files: ContextFile[];
   todoItems: TodoItem[];
   question: QuestionData | null;
@@ -1405,6 +1462,13 @@ export enum DefaultTaskState {
   Done = 'DONE',
 }
 
+export interface TaskStateDefinition {
+  id: string;
+  name: string;
+  color: string;
+  priority: number;
+}
+
 export const DEFAULT_TASK_STATES = new Set<string>(Object.values(DefaultTaskState));
 
 export const TaskStateEmoji: Record<DefaultTaskState, string> = {
@@ -1436,6 +1500,8 @@ export interface UsageDataRow {
 }
 
 export interface Model {
+  modalities?: ModelModalities;
+  hasModalitiesOverride?: boolean;
   id: string;
   providerId: string;
   maxInputTokens?: number;
@@ -1449,6 +1515,8 @@ export interface Model {
   cacheWriteInputTokenCost?: number;
   cacheReadInputTokenCost?: number;
   supportsTools?: boolean;
+  disableStreaming?: boolean;
+  requireStreaming?: boolean;
   isCustom?: boolean;
   isHidden?: boolean;
   hasModelOverrides?: boolean;
@@ -1635,6 +1703,7 @@ export interface ExtensionUIRefreshData {
   componentId?: string;
   taskId?: string;
   reloadComponents?: boolean;
+  reloadTaskStates?: boolean;
 }
 
 export interface ExtensionsUpdatedData {
@@ -1669,6 +1738,7 @@ export type InputPromptType = 'password' | 'text' | 'confirmation';
 
 export interface InputPromptData {
   id: string;
+  dismissed?: boolean;
   title?: string;
   titleParams?: Record<string, string | number>;
   message: string;

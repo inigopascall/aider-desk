@@ -130,7 +130,7 @@ describe('Project - per-task file selection', () => {
   });
 
   it('duplicateTask copies the rule and mapping selection', async () => {
-    (project as any).tasks.set('source-id', {
+    tasksById.set('source-id', {
       task: {
         id: 'source-id',
         name: 'Source',

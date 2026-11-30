@@ -86,7 +86,7 @@ describe('Project.forkTask', () => {
     });
     const result = await h.project.forkTask('source', 'reply', append);
     expect(result).toBe(h.newTask.task);
-    expect(h.newTask.forkFrom).toHaveBeenCalledWith(h.source, 'reply');
+    expect(h.newTask.forkFrom).toHaveBeenCalledWith(h.source, 'reply', undefined);
     expect(h.newTask.addContextMessage).toHaveBeenNthCalledWith(1, append[0], false);
     expect(h.newTask.addContextMessage).toHaveBeenNthCalledWith(2, append[1], true);
     expect(h.getConversation()).toEqual(expected);
@@ -98,7 +98,7 @@ describe('Project.forkTask', () => {
   it('keeps the existing two-argument behavior', async () => {
     const h = await setup();
     expect(await h.project.forkTask('source', 'reply')).toBe(h.newTask.task);
-    expect(h.newTask.forkFrom).toHaveBeenCalledWith(h.source, 'reply');
+    expect(h.newTask.forkFrom).toHaveBeenCalledWith(h.source, 'reply', undefined);
     expect(h.newTask.addContextMessage).not.toHaveBeenCalled();
     expect(h.newTask.flushContext).not.toHaveBeenCalled();
     expect(h.getConversation()).toEqual(h.forked);

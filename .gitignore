@@ -33,6 +33,8 @@ repomix-output.txt
 .eslintcache
 ai-docs
 .chunkhound.db*
+.docs/
+.inbox/
 
 # Playwright
 e2e/.test-data

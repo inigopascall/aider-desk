@@ -21,7 +21,8 @@ type Props = {
 export const MessageMap = memo(({ taskId, messages, visibleIndex, onNavigate, onScrollToBottom }: Props) => {
   const { t } = useTranslation();
   const bookmarks = useTaskBookmarks(taskId);
-  const markers = useMemo(() => createMessageMapMarkers(createMessageMapTurns(messages)), [messages]);
+  const turns = useMemo(() => createMessageMapTurns(messages), [messages]);
+  const markers = useMemo(() => createMessageMapMarkers(turns, messages), [turns, messages]);
   const bookmarkMarkers = useMemo(() => markers.filter((marker) => marker.messageId in bookmarks), [markers, bookmarks]);
   const activeMarkerId = useMemo(() => getActiveMarkerId(markers, visibleIndex), [markers, visibleIndex]);
 
@@ -59,6 +60,7 @@ export const MessageMap = memo(({ taskId, messages, visibleIndex, onNavigate, on
             role={marker.role}
             index={marker.index}
             preview={marker.preview}
+            logLevel={marker.logLevel}
             bookmarked={marker.messageId in bookmarks}
             active={activeMarkerId === marker.id}
             onNavigate={onNavigate}

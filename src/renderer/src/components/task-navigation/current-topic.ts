@@ -82,7 +82,9 @@ export const buildTopicLookup = (topics: TaskTopic[], messages: Message[]): Topi
     if (isGroupMessage(message)) {
       message.children.forEach(visit);
     } else if (isAssistantGroupMessage(message)) {
-      visit(message.responseMessage);
+      if (message.responseMessage) {
+        visit(message.responseMessage);
+      }
       message.toolMessages.forEach(visit);
     }
   };

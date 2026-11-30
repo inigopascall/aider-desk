@@ -1,28 +1,40 @@
-import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AiOutlineLoading3Quarters } from 'react-icons/ai';
-import { HiOutlineExclamation } from 'react-icons/hi';
+import { HiOutlineExclamation, HiOutlineFolder } from 'react-icons/hi';
+import { VscWorktreeSmall } from 'react-icons/vsc';
 import { MdLibraryAddCheck, MdSave } from 'react-icons/md';
 import { useHotkeys, useHotkeysContext } from 'react-hotkeys-hook';
+import { useLocalStorage } from '@reactuses/core';
+import { ResizableBox, type ResizeCallbackData } from 'react-resizable';
+import 'react-resizable/css/styles.css';
 import { LanguageDescription } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
-import { openSearchPanel } from '@codemirror/search';
+import { gotoLine, openSearchPanel } from '@codemirror/search';
 import { Prec } from '@codemirror/state';
-import { EditorView, GutterMarker, gutter, lineNumbers } from '@codemirror/view';
+import { EditorView, GutterMarker, gutter, keymap, lineNumbers } from '@codemirror/view';
 import { githubDarkInit } from '@uiw/codemirror-theme-github';
 import CodeMirror, { type Extension } from '@uiw/react-codemirror';
+import { getRelativePath } from '@common/utils';
 
 import { remapLineAnchors } from './fileEditorUtils';
 import { createInlineChangeRequestsExtension } from './fileEditorInlineRequests';
 import { CommentsPanel } from './CommentsPanel';
-import { FileEditorTabs } from './FileEditorTabs';
+import { FileEditorTabs, getTabKey } from './FileEditorTabs';
+import { FileEditorFileTree } from './FileEditorFileTree';
 
+import { Tooltip } from '@/components/ui/Tooltip';
 import { Button } from '@/components/common/Button';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { DiffLineCommentPanel } from '@/components/common/DiffViewer';
 import { ModalOverlayLayout } from '@/components/common/ModalOverlayLayout';
 import { useFileEditorStore } from '@/stores/fileEditorStore';
+import { setTaskAllFiles, useTaskAllFiles, useTaskFilesStore } from '@/stores/taskFilesStore';
+import { useProjectStore } from '@/stores/projectStore';
+import { getTaskDir } from '@/utils/task-utils';
+import { getPathBasename } from '@/utils/path-utils';
 import { useApi } from '@/contexts/ApiContext';
+import { useOS } from '@/hooks/useOS';
 import { showErrorNotification, showSuccessNotification, showWarningNotification } from '@/utils/notifications';
 
 const EDITOR_THEME = githubDarkInit({
@@ -194,6 +206,71 @@ const EDITOR_LAYOUT = EditorView.theme({
   '.cm-panel.cm-search [name=close]:hover': {
     color: 'var(--color-text-primary)',
   },
+  '.cm-panel.cm-dialog': {
+    alignItems: 'center',
+    display: 'flex',
+    flexWrap: 'wrap',
+    fontFamily: 'inherit',
+    fontSize: '12px',
+    gap: '6px',
+    padding: '8px 12px',
+  },
+  '.cm-panel.cm-dialog form': {
+    alignItems: 'center',
+    display: 'flex',
+    flexWrap: 'wrap',
+    flex: '1',
+    gap: '6px',
+  },
+  '.cm-panel.cm-dialog label': {
+    alignItems: 'center',
+    color: 'var(--color-text-primary)',
+    display: 'flex',
+    fontFamily: 'var(--font-family)',
+    fontSize: '12px',
+    gap: '8px',
+  },
+  '.cm-panel.cm-dialog .cm-textfield': {
+    backgroundColor: 'var(--color-bg-secondary-light)',
+    border: '2px solid var(--color-border-default)',
+    borderRadius: '4px',
+    color: 'var(--color-text-primary)',
+    fontSize: '12px',
+    padding: '6px',
+    width: '120px',
+  },
+  '.cm-panel.cm-dialog .cm-textfield:focus': {
+    borderColor: 'var(--color-border-light)',
+    outline: 'none',
+  },
+  '.cm-panel.cm-dialog .cm-button': {
+    backgroundColor: 'var(--color-bg-primary)',
+    backgroundImage: 'none',
+    border: '1px solid var(--color-border-default)',
+    borderRadius: '4px',
+    color: 'var(--color-text-primary)',
+    cursor: 'pointer',
+    fontSize: '12px',
+    fontWeight: '500',
+    padding: '4px 8px',
+  },
+  '.cm-panel.cm-dialog .cm-button:hover': {
+    backgroundColor: 'var(--color-bg-primary-light)',
+  },
+  '.cm-panel.cm-dialog .cm-dialog-close': {
+    backgroundColor: 'transparent',
+    border: 'none',
+    color: 'var(--color-text-muted)',
+    cursor: 'pointer',
+    fontSize: '16px',
+    lineHeight: '1',
+    marginLeft: 'auto',
+    order: '2',
+    padding: '2px 4px',
+  },
+  '.cm-panel.cm-dialog .cm-dialog-close:hover': {
+    color: 'var(--color-text-primary)',
+  },
   '.cm-searchMatch': {
     backgroundColor: '#fcd34d',
     color: '#000',
@@ -225,8 +302,15 @@ const FIND_SHORTCUT_HANDLER = Prec.highest(
   }),
 );
 
+const GOTO_LINE_KEYMAP = Prec.highest(keymap.of([{ key: 'Mod-g', run: gotoLine, preventDefault: true }]));
+
+const FILE_TREE_MIN_WIDTH = 180;
+const FILE_TREE_MAX_WIDTH = 480;
+const FILE_TREE_DEFAULT_WIDTH = 256;
+
 type PendingComment = {
   id: string;
+  tabKey: string;
   filePath: string;
   lineNumber: number;
   position: number;
@@ -306,17 +390,21 @@ class ChangeRequestGutterMarker extends GutterMarker {
 
 type Props = {
   baseDir: string;
+  activeTaskId?: string;
   onClose: () => void;
 };
 
-export const FileEditorModal = ({ baseDir, onClose }: Props) => {
+export const FileEditorModal = ({ baseDir, activeTaskId, onClose }: Props) => {
   const { t } = useTranslation();
   const api = useApi();
   const openFiles = useFileEditorStore((state) => state.projectsMap.get(baseDir)?.openFiles ?? []);
-  const activeFilePath = useFileEditorStore((state) => state.projectsMap.get(baseDir)?.activeFilePath ?? null);
+  const activeTabKey = useFileEditorStore((state) => state.projectsMap.get(baseDir)?.activeTabKey ?? null);
   const closeTab = useFileEditorStore((state) => state.closeTab);
   const closeTabs = useFileEditorStore((state) => state.closeTabs);
   const setActiveFile = useFileEditorStore((state) => state.setActiveFile);
+  const openFile = useFileEditorStore((state) => state.openFile);
+
+  const [fileTreeWidth, setFileTreeWidth] = useLocalStorage(`file-editor-tree-width-${baseDir}`, FILE_TREE_DEFAULT_WIDTH);
 
   const { enableScope, disableScope } = useHotkeysContext();
   useEffect(() => {
@@ -338,63 +426,194 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
   const [editCommentInfo, setEditCommentInfo] = useState<EditCommentInfo | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createNewTask, setCreateNewTask] = useState(false);
-  const [confirmCloseTabPath, setConfirmCloseTabPath] = useState<string | null>(null);
+  const [pendingCloseTabKeys, setPendingCloseTabKeys] = useState<string[] | null>(null);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
-  const activeFile = openFiles.find((file) => file.path === activeFilePath) ?? openFiles[openFiles.length - 1] ?? null;
+  const projectTasks = useProjectStore((state) => state.projectTasksMap.get(baseDir));
+  const activeFile = openFiles.find((file) => getTabKey(file) === activeTabKey) ?? openFiles[openFiles.length - 1] ?? null;
+  const activeKey = activeFile ? getTabKey(activeFile) : null;
   const activePath = activeFile?.path ?? null;
+  const activeKeyRef = useRef<string | null>(null);
+  activeKeyRef.current = activeKey;
   const activePathRef = useRef<string | null>(null);
   activePathRef.current = activePath;
-  const activeTab = activePath ? (tabsState[activePath] ?? null) : null;
+  const activeTab = activeKey ? (tabsState[activeKey] ?? null) : null;
   const activeFilePendingComments = useMemo(() => pendingComments.filter((c) => c.filePath === activePath), [pendingComments, activePath]);
+  const editorTaskId = activeFile?.taskId ?? activeTaskId;
+  const activeTask = projectTasks?.find((task) => task.id === editorTaskId);
+  const taskId = activeTask?.id;
+  const taskDir = activeTask ? getTaskDir(activeTask) : undefined;
+  const os = useOS();
+  const directoryLabel = taskDir ? getRelativePath(baseDir, taskDir, os ?? undefined) || getPathBasename(taskDir) : undefined;
+  const taskWorktreeLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const task of projectTasks ?? []) {
+      if (!task.worktree) {
+        continue;
+      }
+      const dir = getTaskDir(task);
+      const label = getRelativePath(baseDir, dir, os ?? undefined) || getPathBasename(dir);
+      labels.set(task.id, label);
+    }
+    return labels.size > 0 ? labels : undefined;
+  }, [projectTasks, baseDir, os]);
+  const projectFiles = useTaskAllFiles(taskDir);
+  const hasProjectFiles = useTaskFilesStore((state) => !!taskDir && state.allFilesMap.has(taskDir));
+  const openFilePaths = useMemo(() => new Set(openFiles.map((file) => file.path)), [openFiles]);
+
+  useEffect(() => {
+    if (!taskId || !taskDir || hasProjectFiles) {
+      return;
+    }
+
+    let cancelled = false;
+    const loadProjectFiles = async () => {
+      try {
+        const files = await api.getAllFiles(baseDir, taskId);
+        if (!cancelled && !useTaskFilesStore.getState().allFilesMap.has(taskDir)) {
+          setTaskAllFiles(taskId, taskDir, files);
+        }
+      } catch (error) {
+        // eslint-disable-next-line no-console
+        console.error('Failed to load editor project files:', error);
+      }
+    };
+
+    void loadProjectFiles();
+    return () => {
+      cancelled = true;
+    };
+  }, [api, baseDir, taskId, taskDir, hasProjectFiles]);
+
+  useLayoutEffect(() => {
+    const viewStates = tabViewStatesRef.current;
+    return () => {
+      const path = activePathRef.current;
+      const view = editorViewRef.current;
+      if (path && view) {
+        const { anchor, head } = view.state.selection.main;
+        viewStates[path] = { anchor, head, scrollTop: view.scrollDOM.scrollTop };
+      }
+      editorViewRef.current = null;
+    };
+  }, []);
 
   const isTabDirty = useCallback(
-    (path: string) => {
-      const tab = tabsState[path];
+    (tabKey: string) => {
+      const tab = tabsState[tabKey];
       return !!tab && tab.savedContent !== null && tab.editorContent !== null && tab.savedContent !== tab.editorContent;
     },
     [tabsState],
   );
 
-  const dirtyPaths = useMemo(() => new Set(openFiles.filter((file) => isTabDirty(file.path)).map((file) => file.path)), [openFiles, isTabDirty]);
-  const isDirty = activePath ? isTabDirty(activePath) : false;
+  const dirtyKeys = useMemo(() => new Set(openFiles.filter((file) => isTabDirty(getTabKey(file))).map((file) => getTabKey(file))), [openFiles, isTabDirty]);
+  const isDirty = activeKey ? isTabDirty(activeKey) : false;
 
-  const setTabState = useCallback((path: string, tabState: TabState) => {
-    tabsStateRef.current[path] = tabState;
-    setTabsState((prev) => ({ ...prev, [path]: tabState }));
+  const setTabState = useCallback((tabKey: string, tabState: TabState) => {
+    tabsStateRef.current[tabKey] = tabState;
+    setTabsState((prev) => ({ ...prev, [tabKey]: tabState }));
   }, []);
 
   useEffect(() => {
-    const missing = openFiles.filter((file) => !tabsStateRef.current[file.path]);
+    const missing = openFiles.filter((file) => !tabsStateRef.current[getTabKey(file)]);
     if (missing.length === 0) {
       return;
     }
 
     missing.forEach((file) => {
-      setTabState(file.path, createInitialTabState(true));
+      setTabState(getTabKey(file), createInitialTabState(true));
     });
 
-    const unavailablePaths: string[] = [];
+    const unavailableKeys: string[] = [];
     void Promise.all(
       missing.map(async (file) => {
         try {
           const fileContent = await api.readFile(baseDir, file.taskId, file.path);
-          setTabState(file.path, {
+          setTabState(getTabKey(file), {
             savedContent: fileContent,
             editorContent: fileContent,
             isLoading: false,
             error: null,
           });
         } catch {
-          unavailablePaths.push(file.path);
+          unavailableKeys.push(getTabKey(file));
         }
       }),
     ).then(() => {
-      if (unavailablePaths.length > 0) {
-        closeTabs(baseDir, unavailablePaths);
+      if (unavailableKeys.length > 0) {
+        closeTabs(baseDir, unavailableKeys);
       }
     });
   }, [api, baseDir, openFiles, closeTabs, setTabState]);
+
+  const lastActivatedTaskIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!activeFile) {
+      lastActivatedTaskIdRef.current = undefined;
+      return;
+    }
+    const previousTaskId = lastActivatedTaskIdRef.current;
+    lastActivatedTaskIdRef.current = activeFile.taskId;
+    if (previousTaskId === undefined || previousTaskId === activeFile.taskId) {
+      return;
+    }
+
+    const tabKey = getTabKey(activeFile);
+    const tab = tabsStateRef.current[tabKey];
+    if (!tab || tab.savedContent === null || tab.editorContent === null || tab.savedContent !== tab.editorContent) {
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const fileContent = await api.readFile(baseDir, activeFile.taskId, activeFile.path);
+        const currentTab = tabsStateRef.current[tabKey];
+        if (cancelled || !currentTab || currentTab.savedContent !== currentTab.editorContent || fileContent === currentTab.savedContent) {
+          return;
+        }
+        setTabState(tabKey, { ...currentTab, savedContent: fileContent, editorContent: fileContent });
+      } catch {
+        // Ignore refresh failures.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFile, api, baseDir, setTabState]);
+
+  useEffect(() => {
+    if (!taskDir) {
+      return;
+    }
+    const unsubscribe = api.addUpdatedFilesUpdatedListener(baseDir, taskDir, (data) => {
+      const currentOpenFiles = useFileEditorStore.getState().projectsMap.get(baseDir)?.openFiles ?? [];
+      const updatedPaths = new Set(data.files.map((file) => file.path));
+      for (const file of currentOpenFiles) {
+        if (file.taskId !== data.taskId || !updatedPaths.has(file.path)) {
+          continue;
+        }
+        const tabKey = getTabKey(file);
+        const tab = tabsStateRef.current[tabKey];
+        if (!tab || tab.savedContent === null || tab.editorContent === null || tab.savedContent !== tab.editorContent) {
+          continue;
+        }
+        void (async () => {
+          try {
+            const fileContent = await api.readFile(baseDir, file.taskId, file.path);
+            const currentTab = tabsStateRef.current[tabKey];
+            if (!currentTab || currentTab.savedContent !== currentTab.editorContent || fileContent === currentTab.savedContent) {
+              return;
+            }
+            setTabState(tabKey, { ...currentTab, savedContent: fileContent, editorContent: fileContent });
+          } catch {
+            // Ignore refresh failures.
+          }
+        })();
+      }
+    });
+    return unsubscribe;
+  }, [api, baseDir, taskDir, setTabState]);
 
   useEffect(() => {
     const fetchLanguageSupport = async () => {
@@ -464,13 +683,13 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
         if (!update.selectionSet && !update.docChanged) {
           return;
         }
-        const path = activePathRef.current;
-        if (!path) {
+        const tabKey = activeKeyRef.current;
+        if (!tabKey) {
           return;
         }
         const { anchor, head } = update.state.selection.main;
-        const previous = tabViewStatesRef.current[path];
-        tabViewStatesRef.current[path] = { anchor, head, scrollTop: previous?.scrollTop ?? 0 };
+        const previous = tabViewStatesRef.current[tabKey];
+        tabViewStatesRef.current[tabKey] = { anchor, head, scrollTop: previous?.scrollTop ?? 0 };
       }),
     [],
   );
@@ -478,9 +697,9 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
   const handleCreateEditor = useCallback((view: EditorView) => {
     editorViewRef.current = view;
 
-    const path = activePathRef.current;
-    if (path) {
-      const savedViewState = tabViewStatesRef.current[path];
+    const tabKey = activeKeyRef.current;
+    if (tabKey) {
+      const savedViewState = tabViewStatesRef.current[tabKey];
       if (savedViewState) {
         const docLength = view.state.doc.length;
         view.dispatch({
@@ -500,32 +719,40 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
     view.scrollDOM.addEventListener(
       'scroll',
       () => {
-        const scrollPath = activePathRef.current;
-        if (!scrollPath) {
+        const scrollKey = activeKeyRef.current;
+        if (!scrollKey) {
           return;
         }
-        const previous = tabViewStatesRef.current[scrollPath];
-        tabViewStatesRef.current[scrollPath] = { ...(previous ?? { anchor: 0, head: 0 }), scrollTop: view.scrollDOM.scrollTop };
+        const previous = tabViewStatesRef.current[scrollKey];
+        tabViewStatesRef.current[scrollKey] = { ...(previous ?? { anchor: 0, head: 0 }), scrollTop: view.scrollDOM.scrollTop };
       },
       { passive: true },
     );
+
+    // When CodeMirror's search panel or go-to-line dialog handles Escape it calls preventDefault;
+    // stop that keydown from bubbling to the modal's Escape handler so only the panel closes.
+    view.dom.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && event.defaultPrevented) {
+        event.stopPropagation();
+      }
+    });
 
     view.focus();
   }, []);
 
   const handleEditorChange = useCallback(
     (value: string, viewUpdate: Parameters<NonNullable<ComponentProps<typeof CodeMirror>['onChange']>>[1]) => {
-      const path = activePathRef.current;
-      if (!path) {
+      const tabKey = activeKeyRef.current;
+      if (!tabKey) {
         return;
       }
 
-      const currentTab = tabsStateRef.current[path];
+      const currentTab = tabsStateRef.current[tabKey];
       if (!currentTab) {
         return;
       }
 
-      setTabState(path, { ...currentTab, editorContent: value });
+      setTabState(tabKey, { ...currentTab, editorContent: value });
 
       if (!viewUpdate.docChanged) {
         return;
@@ -534,7 +761,9 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
       const getLineNumber = (position: number) => viewUpdate.state.doc.lineAt(Math.min(position, viewUpdate.state.doc.length)).number;
       const mapPosition = (position: number) => viewUpdate.changes.mapPos(position, 1);
 
-      updatePendingComments((comments) => comments.map((c) => (c.filePath !== path ? c : remapLineAnchors([c], mapPosition, getLineNumber)[0])));
+      updatePendingComments((comments) =>
+        comments.map((c) => (c.filePath !== activePathRef.current ? c : remapLineAnchors([c], mapPosition, getLineNumber)[0])),
+      );
       setActiveLineInfo((current) => {
         if (!current) {
           return null;
@@ -551,12 +780,13 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
 
   const handleCommentSubmit = useCallback(
     (comment: string) => {
-      if (!activeLineInfo || !activePath) {
+      if (!activeLineInfo || !activeKey || !activePath) {
         return;
       }
 
       const newComment: PendingComment = {
-        id: `${activePath}-${activeLineInfo.lineNumber}-${Date.now()}`,
+        id: `${activeKey}-${activeLineInfo.lineNumber}-${Date.now()}`,
+        tabKey: activeKey,
         filePath: activePath,
         lineNumber: activeLineInfo.lineNumber,
         position: activeLineInfo.position,
@@ -566,7 +796,7 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
       updatePendingComments((comments) => [...comments, newComment]);
       setActiveLineInfo(null);
     },
-    [activeLineInfo, activePath, updatePendingComments],
+    [activeLineInfo, activeKey, activePath, updatePendingComments],
   );
 
   const handleRemoveComment = useCallback(
@@ -585,8 +815,8 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
   );
 
   const handleInlineCommentEdit = useCallback((id: string, rect: DOMRect) => {
-    const path = activePathRef.current;
-    if (!path) {
+    const tabKey = activeKeyRef.current;
+    if (!tabKey) {
       return;
     }
     const pendingComment = pendingCommentsRef.current.find((comment) => comment.id === id);
@@ -639,6 +869,7 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
       lineNumbers(),
       EDITOR_LAYOUT,
       FIND_SHORTCUT_HANDLER,
+      GOTO_LINE_KEYMAP,
       captureSelection,
       inlineChangeRequests,
       ...(languageSupport ? [languageSupport] : []),
@@ -647,16 +878,16 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
   );
 
   const saveTab = useCallback(
-    async (path: string) => {
-      const file = openFiles.find((openFile) => openFile.path === path);
-      const tab = tabsStateRef.current[path];
+    async (tabKey: string) => {
+      const file = openFiles.find((openFile) => getTabKey(openFile) === tabKey);
+      const tab = tabsStateRef.current[tabKey];
       if (!file || !tab || tab.savedContent === null || tab.editorContent === null || tab.savedContent === tab.editorContent) {
         return false;
       }
 
       try {
-        await api.saveFile(baseDir, file.taskId, path, tab.editorContent);
-        setTabState(path, { ...tab, savedContent: tab.editorContent });
+        await api.saveFile(baseDir, file.taskId, file.path, tab.editorContent);
+        setTabState(tabKey, { ...tab, savedContent: tab.editorContent });
         return true;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -668,16 +899,16 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
   );
 
   const handleSave = useCallback(async () => {
-    if (!activePath) {
+    if (!activeKey) {
       return;
     }
-    if (await saveTab(activePath)) {
+    if (await saveTab(activeKey)) {
       showSuccessNotification(t('fileEditor.saved'));
     }
-  }, [activePath, saveTab, t]);
+  }, [activeKey, saveTab, t]);
 
   const handleSaveAll = useCallback(async () => {
-    const savedCount = (await Promise.all(openFiles.map((file) => saveTab(file.path)))).filter(Boolean).length;
+    const savedCount = (await Promise.all(openFiles.map((file) => saveTab(getTabKey(file))))).filter(Boolean).length;
     if (savedCount > 0) {
       showSuccessNotification(t('fileEditor.savedAll', { count: savedCount }));
     }
@@ -687,14 +918,14 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
     if (pendingComments.length === 0 || isSubmitting) {
       return;
     }
-    if (dirtyPaths.size > 0) {
+    if (dirtyKeys.size > 0) {
       showWarningNotification(t('fileEditor.saveBeforeSubmitting'));
       return;
     }
 
     const commentsByTask = new Map<string, PendingComment[]>();
     for (const comment of pendingComments) {
-      const file = openFiles.find((f) => f.path === comment.filePath);
+      const file = openFiles.find((f) => getTabKey(f) === comment.tabKey);
       if (!file) {
         continue;
       }
@@ -725,19 +956,19 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
     } finally {
       setIsSubmitting(false);
     }
-  }, [pendingComments, openFiles, dirtyPaths, api, baseDir, createNewTask, isSubmitting, onClose, t, updatePendingComments]);
+  }, [pendingComments, openFiles, dirtyKeys, api, baseDir, createNewTask, isSubmitting, onClose, t, updatePendingComments]);
 
   const removeTabBuffers = useCallback(
-    (path: string) => {
-      delete tabsStateRef.current[path];
-      delete tabViewStatesRef.current[path];
-      updatePendingComments((comments) => comments.filter((c) => c.filePath !== path));
+    (tabKey: string) => {
+      delete tabsStateRef.current[tabKey];
+      delete tabViewStatesRef.current[tabKey];
+      updatePendingComments((comments) => comments.filter((c) => c.tabKey !== tabKey));
       setTabsState((prev) => {
-        if (!(path in prev)) {
+        if (!(tabKey in prev)) {
           return prev;
         }
         const next = { ...prev };
-        delete next[path];
+        delete next[tabKey];
         return next;
       });
     },
@@ -745,47 +976,99 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
   );
 
   const closeTabInternal = useCallback(
-    (path: string) => {
-      removeTabBuffers(path);
-      closeTab(baseDir, path);
+    (tabKey: string) => {
+      removeTabBuffers(tabKey);
+      closeTab(baseDir, tabKey);
     },
     [baseDir, closeTab, removeTabBuffers],
   );
 
+  const closeTabsInternal = useCallback(
+    (tabKeys: string[]) => {
+      if (tabKeys.length === 0) {
+        return;
+      }
+      tabKeys.forEach(removeTabBuffers);
+      closeTabs(baseDir, tabKeys);
+    },
+    [baseDir, closeTabs, removeTabBuffers],
+  );
+
   const handleCloseTab = useCallback(
-    (path: string) => {
-      if (isTabDirty(path)) {
-        setConfirmCloseTabPath(path);
+    (tabKey: string) => {
+      if (isTabDirty(tabKey)) {
+        setPendingCloseTabKeys([tabKey]);
         setShowDiscardConfirm(true);
         return;
       }
-      closeTabInternal(path);
+      closeTabInternal(tabKey);
     },
     [closeTabInternal, isTabDirty],
   );
 
-  const handleClose = useCallback(() => {
-    if (dirtyPaths.size > 0) {
-      setConfirmCloseTabPath(null);
+  const handleCloseOtherTabs = useCallback(
+    (tabKey: string) => {
+      const otherKeys = openFiles.filter((file) => getTabKey(file) !== tabKey).map((file) => getTabKey(file));
+      if (otherKeys.length === 0) {
+        return;
+      }
+      if (otherKeys.some((otherKey) => isTabDirty(otherKey))) {
+        setPendingCloseTabKeys(otherKeys);
+        setShowDiscardConfirm(true);
+        return;
+      }
+      closeTabsInternal(otherKeys);
+    },
+    [closeTabsInternal, isTabDirty, openFiles],
+  );
+
+  const handleCloseAllTabs = useCallback(() => {
+    const allKeys = openFiles.map((file) => getTabKey(file));
+    if (allKeys.length === 0) {
+      return;
+    }
+    if (allKeys.some((key) => isTabDirty(key))) {
+      setPendingCloseTabKeys(allKeys);
       setShowDiscardConfirm(true);
       return;
     }
+    closeTabsInternal(allKeys);
+  }, [closeTabsInternal, isTabDirty, openFiles]);
+
+  const handleClose = useCallback(() => {
+    if (dirtyKeys.size > 0) {
+      setPendingCloseTabKeys(null);
+      setShowDiscardConfirm(true);
+      return;
+    }
+    setActiveLineInfo(null);
+    setEditCommentInfo(null);
+    updatePendingComments(() => []);
     onClose();
-  }, [dirtyPaths.size, onClose]);
+  }, [dirtyKeys.size, onClose, updatePendingComments]);
 
   const handleDiscardChanges = useCallback(() => {
     setShowDiscardConfirm(false);
-    if (confirmCloseTabPath) {
-      closeTabInternal(confirmCloseTabPath);
-      setConfirmCloseTabPath(null);
+    if (pendingCloseTabKeys) {
+      closeTabsInternal(pendingCloseTabKeys);
+      setPendingCloseTabKeys(null);
       return;
     }
+    for (const tabKey of dirtyKeys) {
+      const tab = tabsStateRef.current[tabKey];
+      if (tab) {
+        setTabState(tabKey, { ...tab, editorContent: tab.savedContent });
+      }
+    }
+    setActiveLineInfo(null);
+    setEditCommentInfo(null);
+    updatePendingComments(() => []);
     onClose();
-  }, [closeTabInternal, confirmCloseTabPath, onClose]);
+  }, [closeTabsInternal, pendingCloseTabKeys, dirtyKeys, onClose, setTabState, updatePendingComments]);
 
   const handleDiscardCancel = useCallback(() => {
     setShowDiscardConfirm(false);
-    setConfirmCloseTabPath(null);
+    setPendingCloseTabKeys(null);
   }, []);
 
   const handleCreateNewTaskChange = useCallback((value: boolean) => {
@@ -794,14 +1077,38 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
 
   const cycleTab = useCallback(
     (direction: 1 | -1) => {
-      if (openFiles.length < 2 || !activePath) {
+      if (openFiles.length < 2 || !activeKey) {
         return;
       }
-      const currentIndex = openFiles.findIndex((file) => file.path === activePath);
+      const currentIndex = openFiles.findIndex((file) => getTabKey(file) === activeKey);
       const nextIndex = (currentIndex + direction + openFiles.length) % openFiles.length;
-      setActiveFile(baseDir, openFiles[nextIndex].path);
+      setActiveFile(baseDir, getTabKey(openFiles[nextIndex]));
     },
-    [activePath, baseDir, openFiles, setActiveFile],
+    [activeKey, baseDir, openFiles, setActiveFile],
+  );
+
+  const handleSelectTab = useCallback(
+    (tabKey: string) => {
+      setActiveFile(baseDir, tabKey);
+    },
+    [baseDir, setActiveFile],
+  );
+
+  const handleOpenFileFromTree = useCallback(
+    (path: string) => {
+      if (!editorTaskId) {
+        return;
+      }
+      openFile(baseDir, path, editorTaskId);
+    },
+    [editorTaskId, baseDir, openFile],
+  );
+
+  const handleResizeFileTree = useCallback(
+    (_event: unknown, data: ResizeCallbackData) => {
+      setFileTreeWidth(data.size.width);
+    },
+    [setFileTreeWidth],
   );
 
   const handleEscape = useCallback(() => {
@@ -873,6 +1180,36 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
     [cycleTab],
   );
 
+  useHotkeys(
+    ['ctrl+w', 'meta+w'],
+    (event) => {
+      event.preventDefault();
+      if (activeKey) {
+        handleCloseTab(activeKey);
+      }
+    },
+    {
+      enableOnFormTags: true,
+      enableOnContentEditable: true,
+    },
+    [activeKey, handleCloseTab],
+  );
+
+  useHotkeys(
+    ['ctrl+shift+w', 'meta+shift+w'],
+    (event) => {
+      event.preventDefault();
+      if (activeKey) {
+        handleCloseOtherTabs(activeKey);
+      }
+    },
+    {
+      enableOnFormTags: true,
+      enableOnContentEditable: true,
+    },
+    [activeKey, handleCloseOtherTabs],
+  );
+
   const renderLoading = () => (
     <div className="flex items-center justify-center h-full">
       <AiOutlineLoading3Quarters className="w-8 h-8 text-text-muted animate-spin" />
@@ -890,14 +1227,18 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
   return (
     <ModalOverlayLayout title={t('fileEditor.title')} onClose={handleClose} closeOnEscape={!activeLineInfo && !editCommentInfo && !showDiscardConfirm}>
       <FileEditorTabs
+        baseDir={baseDir}
         openFiles={openFiles}
-        activeFilePath={activePath}
-        dirtyPaths={dirtyPaths}
-        onSelect={(path) => setActiveFile(baseDir, path)}
+        activeTabKey={activeKey}
+        dirtyTabKeys={dirtyKeys}
+        taskWorktreeLabels={taskWorktreeLabels}
+        onSelect={handleSelectTab}
         onClose={handleCloseTab}
+        onCloseOthers={handleCloseOtherTabs}
+        onCloseAll={handleCloseAllTabs}
         actions={
           <>
-            {dirtyPaths.size > 1 && (
+            {dirtyKeys.size > 1 && (
               <Button onClick={handleSaveAll} size="xs" tooltip={t('fileEditor.saveAllTooltip')}>
                 <MdLibraryAddCheck className="w-3.5 h-3.5" />
                 <span>{t('fileEditor.saveAll')}</span>
@@ -911,6 +1252,30 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
         }
       />
       <div className="flex-1 flex overflow-hidden">
+        <ResizableBox
+          width={fileTreeWidth || FILE_TREE_DEFAULT_WIDTH}
+          height={Infinity}
+          minConstraints={[FILE_TREE_MIN_WIDTH, Infinity]}
+          maxConstraints={[FILE_TREE_MAX_WIDTH, Infinity]}
+          axis="x"
+          resizeHandles={['e']}
+          className="flex flex-col h-full shrink-0"
+          onResize={handleResizeFileTree}
+        >
+          <div className="flex flex-col h-full overflow-hidden border-r border-border-default bg-bg-primary-light-strong">
+            <Tooltip content={taskDir} delayDuration={1000}>
+              <div className="flex items-center gap-2 px-3 py-2 text-2xs text-text-muted border-b border-border-default select-none">
+                {activeTask?.worktree ? (
+                  <VscWorktreeSmall className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <HiOutlineFolder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="min-w-0 flex-1 truncate">{directoryLabel ?? t('fileEditor.fileTree')}</span>
+              </div>
+            </Tooltip>
+            <FileEditorFileTree allFiles={projectFiles} activeFilePath={activePath} openFilePaths={openFilePaths} onOpenFile={handleOpenFileFromTree} />
+          </div>
+        </ResizableBox>
         <div className="flex-1 overflow-hidden bg-bg-primary-light relative p-2 pr-4">
           <div className="h-full bg-bg-code-block rounded-lg overflow-hidden relative">
             {activeLineInfo && <DiffLineCommentPanel onSubmit={handleCommentSubmit} onCancel={handleCommentCancel} anchorRect={activeLineInfo.viewportRect} />}
@@ -922,12 +1287,11 @@ export const FileEditorModal = ({ baseDir, onClose }: Props) => {
                 anchorRect={editCommentInfo.viewportRect}
               />
             )}
-            {!activeFile && renderLoading()}
             {activeFile && activeTab?.isLoading && renderLoading()}
             {activeFile && activeTab && !activeTab.isLoading && activeTab.error && renderError()}
             {activeFile && activeTab && !activeTab.isLoading && !activeTab.error && activeTab.editorContent !== null && (
               <CodeMirror
-                key={activePath}
+                key={activeKey}
                 value={activeTab.editorContent}
                 onChange={handleEditorChange}
                 onCreateEditor={handleCreateEditor}

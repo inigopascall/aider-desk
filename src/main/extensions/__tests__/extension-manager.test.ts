@@ -6,6 +6,9 @@ import { ExtensionManager } from '../extension-manager';
 import { ExtensionRegistry } from '../extension-registry';
 
 import type { PathLike } from 'fs';
+import type { Project } from '@/project';
+import type { Task } from '@/task';
+import type { WorktreeMergedEvent } from '@common/extensions';
 import type { Store } from '@/store';
 import type { ModelManager } from '@/models';
 import type { EventManager } from '@/events';
@@ -39,6 +42,12 @@ vi.mock('path', () => ({
   default: {
     join: vi.fn((...parts: string[]) => parts.join('/')),
     basename: vi.fn((file) => file.split('/').pop() || file),
+    dirname: vi.fn((file: string) => file.split('/').slice(0, -1).join('/')),
+    extname: vi.fn((file: string) => {
+      const base = file.split('/').pop() || file;
+      const dot = base.lastIndexOf('.');
+      return dot > 0 ? base.slice(dot) : '';
+    }),
     resolve: vi.fn((path) => path),
     relative: vi.fn((from: string, to: string) => {
       if (to.startsWith(from + '/')) {
@@ -67,7 +76,11 @@ describe('ExtensionManager', () => {
     registerExtensionProviders: ReturnType<typeof vi.fn>;
     unregisterExtensionProviders: ReturnType<typeof vi.fn>;
   };
-  let eventManager: { sendSettingsUpdated: ReturnType<typeof vi.fn>; sendExtensionsUpdated: ReturnType<typeof vi.fn> };
+  let eventManager: {
+    sendExtensionUIRefresh: ReturnType<typeof vi.fn>;
+    sendSettingsUpdated: ReturnType<typeof vi.fn>;
+    sendExtensionsUpdated: ReturnType<typeof vi.fn>;
+  };
   let telemetryManager: Partial<TelemetryManager>;
 
   // Get references to mocked fs functions
@@ -79,6 +92,8 @@ describe('ExtensionManager', () => {
 
     mockLoader = {
       loadExtension: vi.fn(),
+      invalidateExtensionModules: vi.fn(),
+      getFileMtimes: vi.fn().mockResolvedValue(new Map()),
     };
     mockRegistry = {
       clear: vi.fn(),
@@ -99,6 +114,7 @@ describe('ExtensionManager', () => {
       unregisterExtensionProviders: vi.fn(),
     };
     eventManager = {
+      sendExtensionUIRefresh: vi.fn(),
       sendSettingsUpdated: vi.fn(),
       sendExtensionsUpdated: vi.fn(),
     };
@@ -424,6 +440,30 @@ describe('ExtensionManager', () => {
       await expect(manager.dispose()).resolves.not.toThrow();
       expect(manager.isInitialized()).toBe(false);
     });
+
+    it('resolves dispatchEvent immediately with the unchanged event after dispose', async () => {
+      fsAccessMock.mockRejectedValue(new Error('Directory does not exist'));
+      (mockRegistry as Record<string, unknown>).getExtensions = vi.fn().mockReturnValue([]);
+      (mockRegistry as Record<string, unknown>).setInitialized = vi.fn();
+
+      await manager.init();
+      await manager.dispose();
+
+      const project = { baseDir: '/project' } as unknown as Project;
+      const event = { baseDir: '/project' };
+      await expect(manager.dispatchEvent('onProjectStopped', event, project)).resolves.toBe(event);
+    });
+
+    it('resolves waitForInit immediately once disposed', async () => {
+      fsAccessMock.mockRejectedValue(new Error('Directory does not exist'));
+      (mockRegistry as Record<string, unknown>).getExtensions = vi.fn().mockReturnValue([]);
+      (mockRegistry as Record<string, unknown>).setInitialized = vi.fn();
+
+      await manager.init();
+      await manager.dispose();
+
+      await expect(manager.waitForInit()).resolves.toBeUndefined();
+    });
   });
 
   describe('unloadExtension', () => {
@@ -562,6 +602,67 @@ describe('ExtensionManager', () => {
       expect(manager.isInitialized()).toBe(true);
 
       vi.useRealTimers();
+    });
+  });
+
+  describe('reloadChangedExtensions', () => {
+    const dir = '/exts';
+    const entryPath = '/exts/ext1/index.ts';
+    const helperPath = '/exts/ext1/helper.mjs';
+
+    const setupChangedDetection = (ext?: Record<string, unknown>) => {
+      fsAccessMock.mockResolvedValue(undefined);
+      fsReaddirMock.mockResolvedValue([{ name: 'ext1', isDirectory: () => true, isFile: () => false }] as any);
+
+      const extension = ext ?? {
+        instance: {},
+        metadata: { name: 'ext1', version: '1.0.0' },
+        filePath: entryPath,
+        initialized: true,
+        id: 'ext1',
+      };
+      (mockRegistry as Record<string, unknown>).getExtensions = vi.fn().mockReturnValue([extension]);
+      (mockRegistry as Record<string, unknown>).getExtension = vi.fn().mockReturnValue(extension);
+      return extension;
+    };
+
+    it('reloads an extension when a helper file mtime changes', async () => {
+      const oldMap = new Map([
+        [entryPath, 111],
+        [helperPath, 111],
+      ]);
+      const newMap = new Map([
+        [entryPath, 111],
+        [helperPath, 222],
+      ]);
+      const extension = setupChangedDetection();
+      (manager as unknown as Record<string, unknown>).extensionFileMtimes = new Map([[entryPath, oldMap]]);
+
+      const mockLoaderLocal = mockLoader as Record<string, unknown>;
+      mockLoaderLocal.getFileMtimes = vi.fn().mockResolvedValueOnce(newMap).mockResolvedValueOnce(oldMap);
+      mockLoaderLocal.loadExtension = vi.fn().mockResolvedValue({ extension: extension.instance, metadata: extension.metadata });
+
+      await (manager as unknown as Record<string, (dir: string) => Promise<void>>).reloadChangedExtensions(dir);
+
+      expect(mockLoaderLocal.loadExtension).toHaveBeenCalledWith(entryPath);
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('helper.mjs (modified)'));
+    });
+
+    it('skips reload when helper mtimes are unchanged', async () => {
+      const sameMap = new Map([
+        [entryPath, 111],
+        [helperPath, 111],
+      ]);
+      setupChangedDetection();
+      (manager as unknown as Record<string, unknown>).extensionFileMtimes = new Map([[entryPath, sameMap]]);
+
+      const mockLoaderLocal = mockLoader as Record<string, unknown>;
+      mockLoaderLocal.getFileMtimes = vi.fn().mockResolvedValue(sameMap);
+      mockLoaderLocal.loadExtension = vi.fn();
+
+      await (manager as unknown as Record<string, (dir: string) => Promise<void>>).reloadChangedExtensions(dir);
+
+      expect(mockLoaderLocal.loadExtension).not.toHaveBeenCalled();
     });
   });
 
@@ -879,6 +980,43 @@ describe('ExtensionManager', () => {
       mockTask = { task: { id: 'task-1', name: 'Test Task' } };
       // dispatchEvent waits for initialization, which these tests assume completed
       (manager as any).initialized = true;
+    });
+
+    it.each(['onWorktreeCreated', 'onWorktreeMerged'] as const)('dispatches %s to matching projects and isolates handler failures', async (eventName) => {
+      const failedHandler = vi.fn().mockRejectedValue(new Error('setup failed'));
+      const projectHandler = vi.fn().mockResolvedValue(undefined);
+      const unrelatedHandler = vi.fn();
+      const extension = (name: string, handler: typeof failedHandler, projectDir?: string) => ({
+        id: name,
+        instance: { [eventName]: handler },
+        metadata: { name, version: '1.0.0', description: 'Test', author: 'Test' },
+        filePath: `/extensions/${name}.ts`,
+        initialized: true,
+        projectDir,
+      });
+      (mockRegistry as ExtensionRegistry).getExtensions = vi
+        .fn()
+        .mockReturnValue([
+          extension('project', projectHandler, mockProject.baseDir),
+          extension('unrelated', unrelatedHandler, '/another/project'),
+          extension('global', failedHandler),
+        ]);
+      const event: WorktreeMergedEvent = {
+        task: mockTask.task as Task['task'],
+        worktree: { path: '/source', branch: 'feature' },
+        targetPath: '/target',
+        targetBranch: 'main',
+        squash: false,
+        includeUncommitted: true,
+      };
+
+      await expect(manager.dispatchEvent(eventName, event, mockProject as Project, mockTask as Task)).resolves.toEqual(event);
+
+      expect(failedHandler).toHaveBeenCalledWith(event, expect.any(Object));
+      expect(projectHandler).toHaveBeenCalledWith(event, expect.any(Object));
+      expect(unrelatedHandler).not.toHaveBeenCalled();
+      expect(failedHandler.mock.invocationCallOrder[0]).toBeLessThan(projectHandler.mock.invocationCallOrder[0]);
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(eventName), expect.any(Error));
     });
 
     it('should dispatch event to all extension handlers', async () => {

@@ -13,7 +13,7 @@ export const resolveTopLevelMessageId = (processed: Message[], id: string): stri
         }
       }
     } else if (isAssistantGroupMessage(message)) {
-      const response = visit(message.responseMessage, topLevelId);
+      const response = message.responseMessage ? visit(message.responseMessage, topLevelId) : undefined;
       if (response) {
         return response;
       }

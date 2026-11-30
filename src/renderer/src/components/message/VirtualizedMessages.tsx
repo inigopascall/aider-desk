@@ -90,7 +90,9 @@ const VirtualizedMessagesComponent = forwardRef<VirtualizedMessagesRef, Props>(
         }
 
         if (isAssistantGroupMessage(message)) {
-          visitMessage(message.responseMessage);
+          if (message.responseMessage) {
+            visitMessage(message.responseMessage);
+          }
           message.toolMessages.forEach(visitMessage);
           return;
         }

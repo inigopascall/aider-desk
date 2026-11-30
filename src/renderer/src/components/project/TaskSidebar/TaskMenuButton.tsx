@@ -1,14 +1,16 @@
 import { DefaultTaskState, TaskData } from '@common/types';
 import { useTranslation } from 'react-i18next';
-import { MouseEvent, useRef, useState, useEffect, memo } from 'react';
+import { MouseEvent, useRef, useState, useLayoutEffect, memo } from 'react';
 import { HiCheck, HiOutlinePencil, HiOutlineTrash, HiSparkles } from 'react-icons/hi';
 import { FaEllipsisVertical } from 'react-icons/fa6';
 import { IoLogoMarkdown } from 'react-icons/io';
 import { MdClose, MdImage, MdPushPin, MdVerticalAlignTop } from 'react-icons/md';
 import { BiDuplicate, BiArchive, BiArchiveIn, BiCopy } from 'react-icons/bi';
 import { createPortal } from 'react-dom';
+import { isManuallySelectableTaskState } from '@common/task-states';
 import { clsx } from 'clsx';
 
+import { useTaskStates } from '@/contexts/ExtensionsContext';
 import { useClickOutside } from '@/hooks/useClickOutside';
 import { TaskStateChip } from '@/components/common/TaskStateChip';
 
@@ -51,13 +53,15 @@ export const TaskMenuButton = memo(
     isPinned,
   }: Props) => {
     const { t } = useTranslation();
+    const definitions = useTaskStates(task.baseDir);
     const isNewTask = !task.createdAt;
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
+    // Positions the fixed menu next to the trigger, re-running on resize and any scroll (capture phase)
+    useLayoutEffect(() => {
       if (!isMenuOpen || !buttonRef.current) {
         setMenuPosition(null);
         return;
@@ -75,10 +79,7 @@ export const TaskMenuButton = memo(
         const margin = 8;
         const gap = 4;
 
-        const left = Math.min(
-          Math.max(margin, rect.right - menuWidth),
-          Math.max(margin, window.innerWidth - menuWidth - margin),
-        );
+        const left = Math.min(Math.max(margin, rect.right - menuWidth), Math.max(margin, window.innerWidth - menuWidth - margin));
 
         const availableBelow = window.innerHeight - rect.bottom - margin;
         const availableAbove = rect.top - margin;
@@ -107,8 +108,6 @@ export const TaskMenuButton = memo(
         window.removeEventListener('scroll', updateMenuPosition, true);
       };
     }, [isMenuOpen]);
-
-
 
     useClickOutside(
       [menuRef, buttonRef],
@@ -194,18 +193,18 @@ export const TaskMenuButton = memo(
       <div className={clsx('relative flex items-center', isMenuOpen ? 'flex' : 'w-0 group-hover:w-auto')}>
         <div ref={buttonRef}>
           <button
-              className={clsx(
-                'transition-opacity p-1.5 rounded-md hover:bg-bg-tertiary text-text-muted hover:text-text-primary',
-                !isMenuOpen && 'opacity-0 group-hover:opacity-100',
-              )}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleMenuClick();
-              }}
-              data-testid={`task-menu-trigger-${task.id}`}
-            >
-              <FaEllipsisVertical className="w-4 h-4" />
-            </button>
+            className={clsx(
+              'transition-opacity p-1.5 rounded-md hover:bg-bg-tertiary text-text-muted hover:text-text-primary',
+              !isMenuOpen && 'opacity-0 group-hover:opacity-100',
+            )}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleMenuClick();
+            }}
+            data-testid={`task-menu-trigger-${task.id}`}
+          >
+            <FaEllipsisVertical className="w-4 h-4" />
+          </button>
         </div>
         {isMenuOpen &&
           createPortal(
@@ -284,32 +283,21 @@ export const TaskMenuButton = memo(
                 )}
                 {task.state !== DefaultTaskState.InProgress && !isNewTask && (
                   <>
-                    <li className="px-2 pt-2 pb-0.5 text-3xs uppercase text-text-muted">
-                      {t('taskSidebar.changeState')}
-                    </li>
-                    {[
-                      DefaultTaskState.Todo,
-                      DefaultTaskState.ReadyForImplementation,
-                      DefaultTaskState.ReadyForReview,
-                      DefaultTaskState.MoreInfoNeeded,
-                      DefaultTaskState.ComeBackLater,
-                      DefaultTaskState.Done,
-                    ].map((state) => (
+                    <li className="px-2 pt-2 pb-0.5 text-3xs uppercase text-text-muted">{t('taskSidebar.changeState')}</li>
+                    {definitions.filter(isManuallySelectableTaskState).map(({ id: state }) => (
                       <li
                         key={state}
                         className="flex items-center gap-2 px-2 py-1 text-2xs text-text-primary hover:bg-bg-tertiary cursor-pointer transition-colors"
                         onClick={(e) => handleStateChange(e, state)}
                       >
-                        <TaskStateChip state={state} />
+                        <TaskStateChip state={state} projectDir={task.baseDir} />
                       </li>
                     ))}
                   </>
                 )}
                 {onHighlightChange && (
                   <>
-                    <li className="px-2 pt-2 pb-0.5 text-3xs uppercase text-text-muted">
-                      {t('taskSidebar.highlightTask')}
-                    </li>
+                    <li className="px-2 pt-2 pb-0.5 text-3xs uppercase text-text-muted">{t('taskSidebar.highlightTask')}</li>
                     <li className="grid grid-cols-7 h-7">
                       <button
                         className="flex items-center justify-center hover:bg-bg-tertiary transition-colors"
@@ -375,7 +363,6 @@ export const TaskMenuButton = memo(
             </div>,
             document.body,
           )}
-
       </div>
     );
   },

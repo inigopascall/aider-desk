@@ -13,13 +13,16 @@ import {
   SettingsData,
   SkillDefinition,
   ToolApprovalState,
+  TaskStateDefinition,
 } from '@common/types';
 import { TOOL_GROUP_NAME_SEPARATOR } from '@common/tools';
-import { AIDER_DESK_EXTENSIONS_REPO_URL, EXTENSION_ORIGIN, ProviderDefinition, Tool, UIComponentDefinition } from '@common/extensions';
+import { EXTENSION_ORIGIN, getExtensionRepositories, ProviderDefinition, Tool, UIComponentDefinition } from '@common/extensions';
+import { BUILT_IN_TASK_STATE_DEFINITIONS, compareTaskStates, isValidTaskStateDefinition } from '@common/task-states';
 import { DEFAULT_AGENT_PROFILE } from '@common/agent';
 
-import { ExtensionLoader } from './extension-loader';
+import { ExtensionLoader, MODULE_FILE_EXTENSIONS } from './extension-loader';
 import { ExtensionRegistry, LoadedExtension } from './extension-registry';
+import { deregisterExtensionResolveHooks, extensionScopeForEntry, unregisterExtensionScope } from './extension-module-hooks';
 import { ExtensionContextImpl } from './extension-context';
 import { DisposableStore } from './disposable-store';
 import { ExtensionFetcher } from './extension-fetcher';
@@ -34,6 +37,7 @@ import type {
   AiderPromptFinishedEvent,
   AiderPromptStartedEvent,
   BeforeCommitEvent,
+  BashExecutionEvent,
   CommandDefinition,
   CommandExecutedEvent,
   CustomCommandExecutedEvent,
@@ -67,6 +71,8 @@ import type {
   TaskInitializedEvent,
   TaskPreparedEvent,
   TaskUpdatedEvent,
+  WorktreeCreatedEvent,
+  WorktreeMergedEvent,
   ToolApprovalEvent,
   ToolCalledEvent,
   ToolDefinition,
@@ -142,6 +148,8 @@ export type ExtensionEventMap = {
   onTaskClosed: TaskClosedEvent;
   onTaskUpdated: TaskUpdatedEvent;
   onTaskDeleted: TaskDeletedEvent;
+  onWorktreeCreated: WorktreeCreatedEvent;
+  onWorktreeMerged: WorktreeMergedEvent;
   onPromptStarted: PromptStartedEvent;
   onPromptFinished: PromptFinishedEvent;
   onPromptTemplate: PromptTemplateEvent;
@@ -157,6 +165,7 @@ export type ExtensionEventMap = {
   onAiderPromptFinished: AiderPromptFinishedEvent;
   onToolApproval: ToolApprovalEvent;
   onToolCalled: ToolCalledEvent;
+  onBashExecution: BashExecutionEvent;
   onToolFinished: ToolFinishedEvent;
   onToolsetCreated: ToolsetCreatedEvent;
   onFilesAdded: FilesAddedEvent;
@@ -207,14 +216,46 @@ const boundExtensionToolResult = async (result: unknown): Promise<unknown> => {
   return result;
 };
 
+const areMtimeSnapshotsEqual = (a: Map<string, number>, b: Map<string, number>): boolean => {
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const [filePath, mtime] of a) {
+    if (b.get(filePath) !== mtime) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const describeChangedFiles = (oldMtimes: Map<string, number> | undefined, currentMtimes: Map<string, number>): string | null => {
+  if (!oldMtimes) {
+    return null;
+  }
+  const changes: string[] = [];
+  for (const [filePath, mtime] of currentMtimes) {
+    if (oldMtimes.get(filePath) !== mtime) {
+      const label = oldMtimes.has(filePath) ? `${path.basename(filePath)} (modified)` : `${path.basename(filePath)} (added)`;
+      changes.push(label);
+    }
+  }
+  for (const filePath of oldMtimes.keys()) {
+    if (!currentMtimes.has(filePath)) {
+      changes.push(`${path.basename(filePath)} (removed)`);
+    }
+  }
+  return changes.length > 0 ? changes.slice(0, 5).join(', ') : null;
+};
+
 export class ExtensionManager {
   private loader: ExtensionLoader;
   private fetcher: ExtensionFetcher;
   private globalWatcher: FSWatcher | null = null;
   private projectWatchers: Map<string, FSWatcher> = new Map();
   private initialized = false;
+  private disposed = false;
   private listeners: ExtensionsChangeListener[] = [];
-  private extensionMtimes: Map<string, number> = new Map();
+  private extensionFileMtimes: Map<string, Map<string, number>> = new Map();
   private readonly startedProjects = new Map<string, Project>();
 
   private libraryLoader: ExtensionLibraryLoader;
@@ -239,6 +280,7 @@ export class ExtensionManager {
       listener(extensions);
     }
     this.eventManager.sendExtensionsUpdated();
+    this.eventManager.sendExtensionUIRefresh({ reloadTaskStates: true });
   }, 100);
 
   private isExtensionDisabled(filePath: string): boolean {
@@ -264,8 +306,8 @@ export class ExtensionManager {
   async settingsChanged(oldSettings: SettingsData, newSettings: SettingsData): Promise<void> {
     const oldDisabled = oldSettings.extensions?.disabled || [];
     const newDisabled = newSettings.extensions?.disabled || [];
-    const oldRepositories = oldSettings.extensions?.repositories || [AIDER_DESK_EXTENSIONS_REPO_URL];
-    const newRepositories = newSettings.extensions?.repositories || [AIDER_DESK_EXTENSIONS_REPO_URL];
+    const oldRepositories = getExtensionRepositories(oldSettings);
+    const newRepositories = getExtensionRepositories(newSettings);
 
     // Check for disabled extensions changes
     const disabledChanged = JSON.stringify([...oldDisabled].sort()) !== JSON.stringify([...newDisabled].sort());
@@ -317,6 +359,7 @@ export class ExtensionManager {
       const changedExtensions = [...newlyDisabled, ...newlyEnabled];
 
       this.eventManager.sendExtensionsUpdated();
+      this.eventManager.sendExtensionUIRefresh({ reloadTaskStates: true });
 
       if (changedExtensions.length > 0) {
         // Check if any changed extensions have UI components
@@ -357,6 +400,7 @@ export class ExtensionManager {
 
   async init(): Promise<void> {
     logger.info('[Extensions] Starting extension system initialization...');
+    this.disposed = false;
 
     try {
       this.registry.clear();
@@ -389,7 +433,7 @@ export class ExtensionManager {
    */
   private async preloadAvailableExtensions(): Promise<void> {
     const settings = this.store.getSettings();
-    const repositories = settings.extensions?.repositories || [AIDER_DESK_EXTENSIONS_REPO_URL];
+    const repositories = getExtensionRepositories(settings);
 
     logger.debug('[Extensions] Preloading available extensions from repositories...');
 
@@ -464,6 +508,11 @@ export class ExtensionManager {
    */
   private async loadAndInitializeExtension(filePath: string, project?: Project): Promise<{ success: boolean; hasUIComponents: boolean }> {
     try {
+      // Invalidate natively imported helper modules so edits are picked up on (re)load.
+      // Called here so every load path (initial load, reloadExtension, updateExtension,
+      // reloadChangedExtensions, reloadProjectExtensions) stays consistent.
+      this.loader.invalidateExtensionModules(filePath);
+
       const result = await this.loader.loadExtension(filePath);
       if (!result) {
         logger.error(`[Extensions] Failed to load extension from ${filePath}${project ? ` for project ${project.baseDir}` : ''}`);
@@ -489,10 +538,7 @@ export class ExtensionManager {
         return { success: false, hasUIComponents: false };
       }
 
-      const stat = await fs.stat(filePath).catch(() => null);
-      if (stat) {
-        this.extensionMtimes.set(filePath, stat.mtimeMs);
-      }
+      this.extensionFileMtimes.set(filePath, await this.loader.getFileMtimes(filePath));
 
       logger.info(`[Extensions] Loaded and initialized extension: ${metadata.name} v${metadata.version}${project ? ` for project ${project.baseDir}` : ''}`);
       return { success: true, hasUIComponents: loaded.instance.getUIComponents !== undefined };
@@ -594,18 +640,16 @@ export class ExtensionManager {
       }
     }
 
-    // Reload changed extensions (file exists before and after, but mtime differs)
+    // Reload changed extensions (file exists before and after, but module file mtimes differ)
     for (const filePath of after) {
       if (!before.has(filePath)) {
         continue;
       }
-      const oldMtime = this.extensionMtimes.get(filePath);
-      const stat = await fs.stat(filePath).catch(() => null);
-      if (!stat) {
-        continue;
-      }
-      if (oldMtime === undefined || stat.mtimeMs !== oldMtime) {
-        logger.debug(`[Extensions] Extension changed: ${filePath}`);
+      const oldMtimes = this.extensionFileMtimes.get(filePath);
+      const currentMtimes = await this.loader.getFileMtimes(filePath);
+      if (oldMtimes === undefined || !areMtimeSnapshotsEqual(oldMtimes, currentMtimes)) {
+        const changedFiles = describeChangedFiles(oldMtimes, currentMtimes);
+        logger.info(`[Extensions] Extension changed: ${filePath}${changedFiles ? ` (${changedFiles})` : ''}`);
         const ext = this.registry.getExtension(filePath);
         await this.unloadExtension(filePath);
         const { success, hasUIComponents } = await this.loadAndInitializeExtension(filePath, project);
@@ -641,6 +685,9 @@ export class ExtensionManager {
   }
 
   async waitForInit(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
     while (!this.initialized) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
@@ -705,6 +752,7 @@ export class ExtensionManager {
       return;
     }
 
+    this.disposed = true;
     logger.debug('[Extensions] Disposing extension system...');
 
     await this.stopGlobalWatcher();
@@ -731,7 +779,8 @@ export class ExtensionManager {
       }
     }
 
-    this.extensionMtimes.clear();
+    this.extensionFileMtimes.clear();
+    deregisterExtensionResolveHooks();
     this.initialized = false;
     logger.debug('[Extensions] Extension system disposed');
   }
@@ -758,8 +807,10 @@ export class ExtensionManager {
     }
 
     this.registry.unregister(filePath);
-    this.extensionMtimes.delete(filePath);
+    this.extensionFileMtimes.delete(filePath);
+    unregisterExtensionScope(extensionScopeForEntry(filePath));
     this.modelManager.unregisterExtensionProviders(extension.id);
+    this.eventManager.sendExtensionUIRefresh({ projectDir: extension.projectDir, reloadTaskStates: true });
     logger.debug(`[Extensions] Unloaded extension: ${filePath}`);
   }
 
@@ -906,7 +957,8 @@ export class ExtensionManager {
       const debouncedOnChange = debounce(onChange, 3000);
 
       const isRelevantFile = (filePath: string): boolean => {
-        return ['.ts', '.js', '.tsx', '.jsx'].includes(path.extname(filePath));
+        // Include natively imported helper types so edits to them trigger extension reloads
+        return MODULE_FILE_EXTENSIONS.has(path.extname(filePath));
       };
 
       const watcher = watch(dir, {
@@ -1557,6 +1609,46 @@ export class ExtensionManager {
     return collectedSkills;
   }
 
+  getTaskStateDefinitions(project?: Project): TaskStateDefinition[] {
+    const definitions = new Map<string, TaskStateDefinition>();
+    const builtInIds = new Set(BUILT_IN_TASK_STATE_DEFINITIONS.map((state) => state.id));
+    const extensions = this.filterEnabledExtensions(this.registry.getExtensions(project?.baseDir))
+      .filter((extension) => extension.initialized && (!extension.projectDir || extension.projectDir === project?.baseDir))
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.projectDir)) - Number(Boolean(a.projectDir)) ||
+          compareTaskStates({ priority: 0, id: a.id }, { priority: 0, id: b.id }) ||
+          compareTaskStates({ priority: 0, id: a.filePath }, { priority: 0, id: b.filePath }),
+      );
+
+    for (const loaded of extensions) {
+      if (!loaded.instance.getTaskStates) {
+        continue;
+      }
+      try {
+        const states = loaded.instance.getTaskStates(this.createContext(loaded.id, loaded.metadata.name, project));
+        if (!Array.isArray(states)) {
+          logger.error(`[Extensions] Invalid task-state contributions from '${loaded.id}': expected an array`);
+          continue;
+        }
+        for (const state of states) {
+          if (!isValidTaskStateDefinition(state)) {
+            logger.error(`[Extensions] Invalid task-state definition from '${loaded.id}'`);
+            continue;
+          }
+          if (builtInIds.has(state.id) || definitions.has(state.id)) {
+            logger.warn(`[Extensions] Ignoring duplicate task-state ID '${state.id}' from '${loaded.id}'`);
+            continue;
+          }
+          definitions.set(state.id, { id: state.id, name: state.name, color: state.color, priority: state.priority });
+        }
+      } catch (error) {
+        logger.error(`[Extensions] Failed to get task states from '${loaded.id}':`, error);
+      }
+    }
+    return [...definitions.values()].sort(compareTaskStates);
+  }
+
   getUIComponents(project?: Project, task?: Task): RegisteredUIComponent[] {
     const collectedComponents: RegisteredUIComponent[] = [];
     const allExtensions = this.registry.getExtensions(project?.baseDir);
@@ -1814,7 +1906,9 @@ export class ExtensionManager {
 
       try {
         const context = this.createContext(loaded.id, loaded.metadata.name, project);
-        return await loaded.instance.saveConfigData(configData, context);
+        const result = await loaded.instance.saveConfigData(configData, context);
+        this.eventManager.sendExtensionUIRefresh({ projectDir: project?.baseDir, reloadTaskStates: true });
+        return result;
       } catch (error) {
         logger.error(`[Extensions] Failed to save config data for extension '${extensionId}':`, error);
         throw error;
@@ -2361,6 +2455,9 @@ export class ExtensionManager {
         }
       } catch (error) {
         logger.error(`[Extensions] Error in '${String(eventName)}' handler for extension '${metadata.name}':`, error);
+        if (eventName === 'onBashExecution') {
+          throw new Error('Bash execution setup failed.');
+        }
         // Continue to next extension - errors don't stop the chain
       }
     }

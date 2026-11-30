@@ -346,7 +346,9 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
       cwd: z
         .string()
         .optional()
-        .describe('The current working directory from which to apply the glob pattern (relative to <ProjectWorkingDirectory>). Default: <ProjectWorkingDirectory>.'),
+        .describe(
+          'The current working directory from which to apply the glob pattern (relative to <ProjectWorkingDirectory>). Default: <ProjectWorkingDirectory>.',
+        ),
       ignore: z.array(z.string()).optional().describe('An array of glob patterns to ignore.'),
     }),
     execute: async (input, { toolCallId }) => {
@@ -476,7 +478,7 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
       }
 
       try {
-        const rgArgs: string[] = ['--no-heading', '--line-number', '--color', 'never', '--max-columns', '2000', '--max-columns-preview'];
+        const rgArgs: string[] = ['--no-heading', '--line-number', '--null', '--color', 'never', '--max-columns', '2000', '--max-columns-preview'];
 
         if (ignoreGitignore) {
           rgArgs.push('--no-ignore');
@@ -507,13 +509,14 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
           context?: string[];
         }> = [];
 
-        // rg --no-heading -n output format:
-        //   "path:linenum:content" for match lines
-        //   "path-linenum-content" for context lines (before/after)
+        // rg --no-heading -n --null output format:
+        //   "path\0linenum:content" for match lines
+        //   "path\0linenum-content" for context lines (before/after)
         //   "--" on its own line as a context break separator
+        // The NUL after the path keeps file names such as "migration-001-init.sql" unambiguous.
         // Context lines before a match are "before-context", after a match are "after-context".
         // When matches are far apart in the same file, rg inserts "--" between non-overlapping groups.
-        const outputLineRegex = /^(.+?)([:-])(\d+)\2(.*)$/;
+        const outputLineRegex = /^(\d+)([:-])(.*)$/;
 
         let pendingBeforeContext: string[] = [];
         let afterContextBreak = false;
@@ -531,18 +534,25 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
             return false;
           }
 
-          const match = outputLineRegex.exec(rawLine);
+          const pathEnd = rawLine.indexOf('\0');
+          if (pathEnd === -1) {
+            return false;
+          }
+
+          const match = outputLineRegex.exec(rawLine.slice(pathEnd + 1));
           if (!match) {
             return false;
           }
 
-          const [, rawFilePath, separator, lineNumStr, content] = match;
+          const [, lineNumStr, separator, content] = match;
           const lineNum = parseInt(lineNumStr, 10);
           if (isNaN(lineNum)) {
             return false;
           }
 
-          const filePath = rawFilePath.startsWith('./') ? rawFilePath.slice(2) : rawFilePath;
+          // rg prefixes paths with "./" (".\" on Windows) because it searches "."
+          const rawFilePath = rawLine.slice(0, pathEnd);
+          const filePath = rawFilePath.startsWith('./') || rawFilePath.startsWith('.\\') ? rawFilePath.slice(2) : rawFilePath;
           const isMatch = separator === ':';
 
           if (isMatch) {
@@ -805,114 +815,110 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
         }
       };
 
-      return await new Promise((resolve) => {
-        const stdoutAccumulator = new BoundedOutputAccumulator();
-        const stderrAccumulator = new BoundedOutputAccumulator();
-        let exitCode = 0;
-        let stderrOverride: string | null = null;
-        let timeoutHandle: NodeJS.Timeout | null = null;
-        let isResolved = false;
-        let childProcess: ChildProcess | null = null;
-        let abortListener: (() => void) | null = null;
-        let lastStreamingUpdateAt = 0;
-        let streamingUpdateQueued = false;
+      const cleanups: (() => void | Promise<void>)[] = [];
+      try {
+        const execution = await task.dispatchExtensionEvent('onBashExecution', {
+          toolCallId,
+          command,
+          cwd: absoluteCwd,
+          shell: getShellCommandArgs(command).shell,
+          abortSignal,
+          env: {
+            ...process.env,
+            TERM: 'dumb',
+            DEBIAN_FRONTEND: 'noninteractive',
+            PATH: getShellPath(),
+          },
+          addCleanup: (cleanup) => cleanups.push(cleanup),
+        });
+        if (abortSignal?.aborted) {
+          return {
+            stdout: '',
+            stderr: 'Operation was cancelled by user.',
+            exitCode: 130,
+          };
+        }
+        return await new Promise((resolve) => {
+          const stdoutAccumulator = new BoundedOutputAccumulator();
+          const stderrAccumulator = new BoundedOutputAccumulator();
+          let exitCode = 0;
+          let stderrOverride: string | null = null;
+          let timeoutHandle: NodeJS.Timeout | null = null;
+          let isResolved = false;
+          let childProcess: ChildProcess | null = null;
+          let abortListener: (() => void) | null = null;
+          let lastStreamingUpdateAt = 0;
+          let streamingUpdateQueued = false;
 
-        const cleanup = () => {
-          if (timeoutHandle) {
-            clearTimeout(timeoutHandle);
-            timeoutHandle = null;
-          }
-          // Remove abort listener to prevent memory leaks
-          if (abortListener) {
-            abortSignal?.removeEventListener('abort', abortListener);
-          }
-        };
+          const cleanup = () => {
+            if (timeoutHandle) {
+              clearTimeout(timeoutHandle);
+              timeoutHandle = null;
+            }
+            // Remove abort listener to prevent memory leaks
+            if (abortListener) {
+              abortSignal?.removeEventListener('abort', abortListener);
+            }
+          };
 
-        const finishOutput = async (accumulator: BoundedOutputAccumulator): Promise<string> => {
-          const content = await accumulator.finish();
-          const didSpill = accumulator.didSpill();
-          return truncateToolResult(content, 1000, 50, 10000, !didSpill, didSpill ? `Full output saved to ${accumulator.getSpillFilePath()}.` : undefined);
-        };
+          const finishOutput = async (accumulator: BoundedOutputAccumulator): Promise<string> => {
+            const content = await accumulator.finish();
+            const didSpill = accumulator.didSpill();
+            return truncateToolResult(content, 1000, 50, 10000, !didSpill, didSpill ? `Full output saved to ${accumulator.getSpillFilePath()}.` : undefined);
+          };
 
-        const resolveWithResult = async () => {
-          if (isResolved) {
-            return;
-          }
-          isResolved = true;
-          cleanup();
+          const resolveWithResult = async () => {
+            if (isResolved) {
+              return;
+            }
+            isResolved = true;
+            cleanup();
 
-          try {
-            const truncatedStdout = await finishOutput(stdoutAccumulator);
-            const finalizedStderr = await finishOutput(stderrAccumulator);
-            const truncatedStderr = stderrOverride ?? finalizedStderr;
+            try {
+              const truncatedStdout = await finishOutput(stdoutAccumulator);
+              const finalizedStderr = await finishOutput(stderrAccumulator);
+              const truncatedStderr = stderrOverride ?? finalizedStderr;
 
-            resolve({ stdout: truncatedStdout, stderr: truncatedStderr, exitCode });
-          } catch (error) {
-            resolve({
-              stdout: '',
-              stderr: `Error processing command output: ${error instanceof Error ? error.message : String(error)}`,
-              exitCode: 1,
-            });
-          }
-        };
+              resolve({
+                stdout: truncatedStdout,
+                stderr: truncatedStderr,
+                exitCode,
+              });
+            } catch (error) {
+              resolve({
+                stdout: '',
+                stderr: `Error processing command output: ${error instanceof Error ? error.message : String(error)}`,
+                exitCode: 1,
+              });
+            }
+          };
 
-        const sendStreamingUpdate = () => {
-          const now = Date.now();
-          if (now - lastStreamingUpdateAt < BASH_STREAMING_UPDATE_INTERVAL_MS) {
-            streamingUpdateQueued = true;
-            return;
-          }
-          lastStreamingUpdateAt = now;
-          streamingUpdateQueued = false;
-          task.addToolMessage(
-            toolCallId,
-            TOOL_GROUP_NAME,
-            TOOL_BASH,
-            { command, description, cwd, timeout },
-            JSON.stringify({
-              stdout: stdoutAccumulator.getPreview(BASH_STREAMING_PREVIEW_CHARS),
-              stderr: stderrAccumulator.getPreview(BASH_STREAMING_PREVIEW_CHARS),
-              exitCode: null,
-            }),
-            undefined,
-            promptContext,
-            false,
-            false, // not finished yet
-          );
-        };
+          const sendStreamingUpdate = () => {
+            const now = Date.now();
+            if (now - lastStreamingUpdateAt < BASH_STREAMING_UPDATE_INTERVAL_MS) {
+              streamingUpdateQueued = true;
+              return;
+            }
+            lastStreamingUpdateAt = now;
+            streamingUpdateQueued = false;
+            task.addToolMessage(
+              toolCallId,
+              TOOL_GROUP_NAME,
+              TOOL_BASH,
+              { command, description, cwd, timeout },
+              JSON.stringify({
+                stdout: stdoutAccumulator.getPreview(BASH_STREAMING_PREVIEW_CHARS),
+                stderr: stderrAccumulator.getPreview(BASH_STREAMING_PREVIEW_CHARS),
+                exitCode: null,
+              }),
+              undefined,
+              promptContext,
+              false,
+              false, // not finished yet
+            );
+          };
 
-        abortListener = () => {
-          if (isResolved) {
-            return;
-          }
-
-          if (childProcess?.pid) {
-            killProcess(childProcess.pid);
-          }
-
-          // Use the standard resolution method with proper type
-          stderrOverride = 'Operation was cancelled by user.';
-          exitCode = 130; // Standard cancel exit code (128 + SIGINT=2)
-          void resolveWithResult();
-        };
-
-        // Listen for abort signal
-        abortSignal?.addEventListener('abort', abortListener);
-
-        try {
-          const shellInitCommand = getShellInitCommand();
-          const fullCommand = shellInitCommand ? `${shellInitCommand} ${command}` : command;
-          const { shell: shellExec, args: shellArgs } = getShellCommandArgs(fullCommand);
-          childProcess = spawn(shellExec, shellArgs, {
-            cwd: absoluteCwd,
-            env: { ...process.env, TERM: 'dumb', DEBIAN_FRONTEND: 'noninteractive', PATH: getShellPath() },
-            stdio: ['ignore', 'pipe', 'pipe'], // Explicitly pipe stdout and stderr to capture output from piped commands
-            detached: isPosix,
-            signal: abortSignal,
-          });
-
-          // Set timeout
-          timeoutHandle = setTimeout(() => {
+          abortListener = () => {
             if (isResolved) {
               return;
             }
@@ -920,77 +926,119 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
             if (childProcess?.pid) {
               killProcess(childProcess.pid);
             }
-            stderrOverride = `Error: Command timed out after ${timeout}ms. Consider increasing the timeout parameter.`;
-            exitCode = 124;
+
+            // Use the standard resolution method with proper type
+            stderrOverride = 'Operation was cancelled by user.';
+            exitCode = 130; // Standard cancel exit code (128 + SIGINT=2)
             void resolveWithResult();
-          }, timeout);
+          };
 
-          childProcess.stdout?.on('data', (data: Buffer) => {
-            if (isResolved) {
-              return;
-            }
+          // Listen for abort signal
+          abortSignal?.addEventListener('abort', abortListener);
 
-            stdoutAccumulator.append(data);
+          try {
+            const shellInitCommand = getShellInitCommand();
+            const executionCommand = execution.commandPrefix ? `${execution.commandPrefix} ${command}` : command;
+            const fullCommand = shellInitCommand ? `${shellInitCommand} ${executionCommand}` : executionCommand;
+            const { shell: shellExec, args: shellArgs } = getShellCommandArgs(fullCommand);
+            childProcess = spawn(shellExec, shellArgs, {
+              cwd: absoluteCwd,
+              env: execution.env,
+              stdio: ['ignore', 'pipe', 'pipe'], // Explicitly pipe stdout and stderr to capture output from piped commands
+              detached: isPosix,
+              signal: abortSignal,
+            });
 
-            // Send throttled bounded streaming update
-            if (streamingUpdateQueued || Date.now() - lastStreamingUpdateAt >= BASH_STREAMING_UPDATE_INTERVAL_MS) {
-              sendStreamingUpdate();
-            }
-          });
+            // Set timeout
+            timeoutHandle = setTimeout(() => {
+              if (isResolved) {
+                return;
+              }
 
-          childProcess.stderr?.on('data', (data: Buffer) => {
-            if (isResolved) {
-              return;
-            }
+              if (childProcess?.pid) {
+                killProcess(childProcess.pid);
+              }
+              stderrOverride = `Error: Command timed out after ${timeout}ms. Consider increasing the timeout parameter.`;
+              exitCode = 124;
+              void resolveWithResult();
+            }, timeout);
 
-            stderrAccumulator.append(data);
+            childProcess.stdout?.on('data', (data: Buffer) => {
+              if (isResolved) {
+                return;
+              }
 
-            // Send throttled bounded streaming update
-            if (streamingUpdateQueued || Date.now() - lastStreamingUpdateAt >= BASH_STREAMING_UPDATE_INTERVAL_MS) {
-              sendStreamingUpdate();
-            }
-          });
+              stdoutAccumulator.append(data);
 
-          childProcess.on('error', (error: Error) => {
+              // Send throttled bounded streaming update
+              if (streamingUpdateQueued || Date.now() - lastStreamingUpdateAt >= BASH_STREAMING_UPDATE_INTERVAL_MS) {
+                sendStreamingUpdate();
+              }
+            });
+
+            childProcess.stderr?.on('data', (data: Buffer) => {
+              if (isResolved) {
+                return;
+              }
+
+              stderrAccumulator.append(data);
+
+              // Send throttled bounded streaming update
+              if (streamingUpdateQueued || Date.now() - lastStreamingUpdateAt >= BASH_STREAMING_UPDATE_INTERVAL_MS) {
+                sendStreamingUpdate();
+              }
+            });
+
+            childProcess.on('error', (error: Error) => {
+              if (!isResolved) {
+                stderrOverride = error.message;
+                exitCode = 1;
+                void resolveWithResult();
+              }
+            });
+
+            childProcess.on('exit', (code: number | null, signal: string | null) => {
+              if (!isResolved) {
+                if (code !== null) {
+                  exitCode = code;
+                } else if (signal === 'SIGTERM') {
+                  exitCode = 124; // Timeout exit code
+                } else {
+                  exitCode = 1;
+                }
+              }
+            });
+
+            // Settle only after stdio is drained so all output is captured
+            childProcess.on('close', (code: number | null, signal: string | null) => {
+              if (!isResolved) {
+                if (code !== null) {
+                  exitCode = code;
+                } else if (signal === 'SIGTERM') {
+                  exitCode = 124; // Timeout exit code
+                } else {
+                  exitCode = 1;
+                }
+                void resolveWithResult();
+              }
+            });
+          } catch (error: unknown) {
             if (!isResolved) {
-              stderrOverride = error.message;
+              stderrOverride = error instanceof Error ? error.message : String(error);
               exitCode = 1;
               void resolveWithResult();
             }
-          });
-
-          childProcess.on('exit', (code: number | null, signal: string | null) => {
-            if (!isResolved) {
-              if (code !== null) {
-                exitCode = code;
-              } else if (signal === 'SIGTERM') {
-                exitCode = 124; // Timeout exit code
-              } else {
-                exitCode = 1;
-              }
-            }
-          });
-
-          childProcess.on('close', (code: number | null, signal: string | null) => {
-            if (!isResolved) {
-              if (code !== null) {
-                exitCode = code;
-              } else if (signal === 'SIGTERM') {
-                exitCode = 124; // Timeout exit code
-              } else {
-                exitCode = 1;
-              }
-              void resolveWithResult();
-            }
-          });
-        } catch (error: unknown) {
-          if (!isResolved) {
-            stderrOverride = error instanceof Error ? error.message : String(error);
-            exitCode = 1;
-            void resolveWithResult();
+          }
+        });
+      } finally {
+        for (const cleanup of cleanups.reverse()) {
+          try {
+            await cleanup();
+          } catch {
+            logger.warn('Bash execution cleanup failed.');
           }
         }
-      });
+      }
     },
   });
 
@@ -1175,7 +1223,7 @@ Do not use escape characters \\ in the string like \\n or \\" and others. Do not
         logger.error('Error executing search command:', error);
         task.addLogMessage(
           'error',
-          `Semantic search failed with error:\n\n${errorMessage}\n\nPlease, consider reporting an issue at https://github.com/hotovo/aider-desk/issues. Thank you.`,
+          `Semantic search failed with error:\n\n${errorMessage}\n\nPlease, consider reporting an issue at https://github.com/magiksoft/aider-desk/issues. Thank you.`,
         );
         return errorMessage;
       }

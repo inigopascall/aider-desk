@@ -390,6 +390,9 @@ export class PromptsManager {
     const data: PromptTemplateData = {
       projectDir: task.getProjectDir(),
       taskDir: task.getTaskDir(),
+      taskId: task.taskId,
+      taskParentId: task.task.parentId || undefined,
+      taskDataDir: task.getTaskDataDir(),
       preCompactionHistoryFiles,
       additionalInstructions,
       osName,
@@ -399,7 +402,6 @@ export class PromptsManager {
       toolPermissions,
       workflow: '', // Placeholder
       projectGitRootDirectory: task.getTaskDir() !== task.getProjectDir() ? task.getProjectDir() : undefined,
-      taskId,
       parentTaskId,
       toolConstants: {
         SUBAGENTS_TOOL_GROUP_NAME,
@@ -473,7 +475,8 @@ export class PromptsManager {
       ruleFiles.map(async (file) => {
         try {
           let absolutePath: string;
-          if (file.path.startsWith('~/')) {
+          // home-relative rule paths are built with path.join('~', ...), so they start with '~\' on Windows
+          if (file.path.startsWith('~/') || file.path.startsWith(`~${path.sep}`)) {
             const homeDir = (await import('os')).homedir();
             absolutePath = path.join(homeDir, file.path.slice(2));
           } else if (path.isAbsolute(file.path)) {

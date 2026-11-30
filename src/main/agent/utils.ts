@@ -11,6 +11,8 @@ import { encode } from 'gpt-tokenizer/model/gpt-4o';
 import { z } from 'zod';
 import { ContextMessage, ContextUserMessage, JSONValue, MessageRole, PromptContext, ToolResultOutput } from '@common/types';
 
+import { classifyAttachmentMediaType } from './message-preparation/modality-validation';
+
 import logger from '@/logger';
 
 /**
@@ -699,9 +701,30 @@ export const convertMcpResultToModelOutput = (output: unknown): ToolResultOutput
   return { type: 'json', value: (output as JSONValue) ?? null };
 };
 
-const IMAGE_TOKEN_ESTIMATE = 1000;
+const ATTACHMENT_TOKEN_ESTIMATE = 1000;
 
 type CountableMessage = { role: string; content: unknown };
+
+const MEDIA_KEY_PATTERN = /^(data|image)$/i;
+const BASE64_PATTERN = /^[a-z\d+/_-]+={0,2}$/i;
+const BASE64_DATA_URL_PATTERN = /^data:[^,]*;base64,/i;
+
+const summarizeMediaPayloads = (value: unknown, depth = 0, key = ''): unknown => {
+  if (depth > 6) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const isMediaPayload = value.length > 512 && (BASE64_DATA_URL_PATTERN.test(value) || (MEDIA_KEY_PATTERN.test(key) && BASE64_PATTERN.test(value)));
+    return isMediaPayload ? `[${value.length}-byte payload]` : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry) => summarizeMediaPayloads(entry, depth + 1, key));
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([entryKey, entry]) => [entryKey, summarizeMediaPayloads(entry, depth + 1, entryKey)]));
+  }
+  return value;
+};
 
 const extractToolResultText = (output: unknown): string => {
   if (!output || typeof output !== 'object') {
@@ -712,18 +735,18 @@ const extractToolResultText = (output: unknown): string => {
     return String(o.value ?? '');
   }
   if (o.type === 'json' || o.type === 'error-json') {
-    return JSON.stringify(o.value);
+    return JSON.stringify(summarizeMediaPayloads(o.value));
   }
   if (o.type === 'content' && Array.isArray(o.value)) {
     return o.value
-      .map((v: { type: string; text?: string; data?: string }) => (v.type === 'text' ? (v.text ?? '') : v.type === 'media' ? '[media]' : ''))
+      .map((v: { type: string; text?: string; data?: string }) => (v.type === 'text' ? (v.text ?? '') : v.type === 'media' || v.data ? '[media]' : ''))
       .join('\n');
   }
-  return JSON.stringify(output);
+  return JSON.stringify(summarizeMediaPayloads(output));
 };
 
 export const estimateMessageTokens = (messages: CountableMessage[]): number => {
-  let estimatedImageTokens = 0;
+  let estimatedAttachmentTokens = 0;
   const textOnlyMessages = messages.map((msg) => {
     if (typeof msg.content === 'string') {
       return msg;
@@ -746,13 +769,13 @@ export const estimateMessageTokens = (messages: CountableMessage[]): number => {
         textParts.push(extractToolResultText(part.output));
       } else if (type === 'reasoning' && typeof part.text === 'string') {
         textParts.push(part.text);
-      } else if (type === 'image' || (type === 'file' && typeof part.mediaType === 'string' && part.mediaType.startsWith('image/'))) {
-        estimatedImageTokens += IMAGE_TOKEN_ESTIMATE;
+      } else if (type === 'image' || (type === 'file' && classifyAttachmentMediaType(part.mediaType as string).modality)) {
+        estimatedAttachmentTokens += ATTACHMENT_TOKEN_ESTIMATE;
       }
     }
 
     return { role: msg.role, content: textParts.join('\n\n') };
   });
 
-  return textOnlyMessages.reduce((sum, msg) => sum + countTextTokens(typeof msg.content === 'string' ? msg.content : ''), 0) + estimatedImageTokens;
+  return textOnlyMessages.reduce((sum, msg) => sum + countTextTokens(typeof msg.content === 'string' ? msg.content : ''), 0) + estimatedAttachmentTokens;
 };

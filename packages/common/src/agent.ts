@@ -37,6 +37,7 @@ import {
 export type LlmProviderName =
   | 'anthropic'
   | 'anthropic-compatible'
+  | 'atlascloud'
   | 'azure'
   | 'bedrock'
   | 'cerebras'
@@ -58,6 +59,7 @@ export type LlmProviderName =
   | 'openai-compatible'
   | 'opencode'
   | 'opencode-go'
+  | 'openllm'
   | 'openrouter'
   | 'requesty'
   | 'synthetic'
@@ -68,6 +70,7 @@ export type LlmProviderName =
 export interface LlmProviderBase {
   name: LlmProviderName;
   disableStreaming?: boolean;
+  requireStreaming?: boolean;
   disableToolCallStreaming?: boolean;
   voiceEnabled?: boolean;
 }
@@ -88,6 +91,7 @@ export const AVAILABLE_PROVIDERS: LlmProviderName[] = [
   'alibaba-plan',
   'anthropic',
   'anthropic-compatible',
+  'atlascloud',
   'azure',
   'bedrock',
   'cerebras',
@@ -108,6 +112,7 @@ export const AVAILABLE_PROVIDERS: LlmProviderName[] = [
   'openai-compatible',
   'opencode',
   'opencode-go',
+  'openllm',
   'openrouter',
   'requesty',
   'synthetic',
@@ -348,11 +353,24 @@ export interface SyntheticProvider extends LlmProviderBase {
 }
 export const isSyntheticProvider = (provider: LlmProviderBase): provider is SyntheticProvider => provider.name === 'synthetic';
 
+export interface AtlasCloudProvider extends LlmProviderBase {
+  name: 'atlascloud';
+  apiKey: string;
+}
+export const isAtlasCloudProvider = (provider: LlmProviderBase): provider is AtlasCloudProvider => provider.name === 'atlascloud';
+
 export interface LlmApiProvider extends LlmProviderBase {
   name: 'llmapi';
   apiKey: string;
 }
 export const isLlmApiProvider = (provider: LlmProviderBase): provider is LlmApiProvider => provider.name === 'llmapi';
+
+export interface OpenLlmProvider extends LlmProviderBase {
+  name: 'openllm';
+  baseUrl: string;
+  apiKey: string;
+}
+export const isOpenLlmProvider = (provider: LlmProviderBase): provider is OpenLlmProvider => provider.name === 'openllm';
 
 export interface ExtensionLlmProvider extends LlmProviderBase {
   [key: string]: unknown;
@@ -387,6 +405,8 @@ export type LlmProvider =
   | MistralProvider
   | NeuralwattProvider
   | LlmApiProvider
+  | AtlasCloudProvider
+  | OpenLlmProvider
   | ExtensionLlmProvider;
 
 export const DEFAULT_PROVIDER_MODELS: Partial<Record<LlmProviderName, string>> = {
@@ -791,6 +811,12 @@ export const getDefaultProviderParams = <T extends LlmProvider>(providerName: Ll
         apiKey: '',
       } satisfies LlmApiProvider;
       break;
+    case 'atlascloud':
+      provider = {
+        name: 'atlascloud',
+        apiKey: '',
+      } satisfies AtlasCloudProvider;
+      break;
     case 'ollama':
       provider = {
         name: 'ollama',
@@ -822,6 +848,14 @@ export const getDefaultProviderParams = <T extends LlmProvider>(providerName: Ll
         name: 'opencode-go',
         apiKey: '',
       } satisfies OpenCodeGoProvider;
+      break;
+    case 'openllm':
+      provider = {
+        name: 'openllm',
+        // Empty so OPENLLM_BASE_URL or the local default (http://127.0.0.1:8787/v1) is resolved at runtime
+        baseUrl: '',
+        apiKey: '',
+      } satisfies OpenLlmProvider;
       break;
     case 'lmstudio':
       provider = {

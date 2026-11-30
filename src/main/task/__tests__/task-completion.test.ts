@@ -207,6 +207,7 @@ describe('Task - task-state determination (determineTaskState)', () => {
 
     const mockExtensionManager = {
       isInitialized: vi.fn(() => false),
+      getTaskStateDefinitions: vi.fn(() => []),
       dispatchEvent: vi.fn().mockImplementation((_event: string, payload: unknown) => Promise.resolve(payload)),
     };
 

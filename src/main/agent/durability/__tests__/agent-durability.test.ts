@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { generateText, type ToolSet } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { ToolRecoveryMode, ContextCompactionType, type ContextMessage, type TaskSettings } from '@common/types';
+import { ModelModality, ToolRecoveryMode, ContextCompactionType, DefaultTaskState, type ContextMessage, type TaskSettings } from '@common/types';
 
 import { DurabilityManager } from '../durability-manager';
 
 import { Agent } from '@/agent/agent';
+import { Task } from '@/task/task';
 import * as compaction from '@/agent/compaction';
 import { createMockAgentProfile, createMockTask, createMockSettings } from '@/__tests__/mocks';
 
@@ -22,6 +23,8 @@ const createFixture = () => {
     deleteAgentExecution: vi.fn(() => {
       json = undefined;
     }),
+    touchAgentExecutions: vi.fn(),
+    getAgentHeartbeatAt: vi.fn(() => new Map()),
   };
   const durability = new DurabilityManager(storage, '/project', 'task');
   const profile = createMockAgentProfile();
@@ -185,6 +188,7 @@ describe('Agent execution recovery', () => {
       getModelSettings: vi.fn(() => ({})),
       isStreamingDisabled: vi.fn(() => true),
       getUsageReport: vi.fn(() => undefined),
+      getModelModalities: vi.fn(() => ({ input: [ModelModality.Text], output: [ModelModality.Text] })),
     };
     const agent = new Agent(
       ...([
@@ -227,6 +231,67 @@ describe('Agent execution recovery', () => {
     return { fixture, agent, profile, execute, model, persisted };
   };
 
+  it('clears a failed root before publishing Interrupted and does not retry it after reopening', async () => {
+    const { fixture, agent, profile, model } = await createRecoveryFixture();
+    model.doGenerate = vi.fn(async () => {
+      throw new Error('Provider rejects malformed conversation');
+    });
+    vi.mocked(fixture.task.updateTask).mockImplementation(async () => {
+      expect(new DurabilityManager(fixture.storage, '/project', 'task').getRecoverableRoots()).toEqual([]);
+      expect(fixture.storage.deleteAgentExecution).toHaveBeenCalledWith('/project', 'task', 'execution');
+      return fixture.task.task;
+    });
+
+    Object.assign(fixture.task, {
+      store: { getSettings: () => ({ resumeAgentAfterRestart: true }) },
+      init: vi.fn(async () => undefined),
+      ensureWorktreeCreated: vi.fn(async () => undefined),
+      getTaskAgentProfile: vi.fn(async () => profile),
+      extensionManager: { dispatchEvent: fixture.dispatchEvent },
+      runPromptInAgent: vi.fn(async () => agent.runAgent(fixture.task, profile, null, 'agent', { id: 'execution' })),
+    });
+    await Task.prototype.recoverDurableExecutions.call(fixture.task);
+    expect(agent.isRunning()).toBe(false);
+    expect(fixture.task.updateTask).toHaveBeenCalledExactlyOnceWith({ state: DefaultTaskState.Interrupted });
+
+    for (let reopen = 0; reopen < 4; reopen++) {
+      const restored = new DurabilityManager(fixture.storage, '/project', 'task');
+      Object.assign(fixture.task, { durabilityManager: restored });
+      expect(restored.get('execution')).toBeUndefined();
+      expect(restored.getRecoverableRoots()).toEqual([]);
+      await Task.prototype.recoverDurableExecutions.call(fixture.task);
+    }
+    expect(model.doGenerate).toHaveBeenCalledOnce();
+    expect(fixture.task.runPromptInAgent).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])('handles streamed usage-limit errors without silently succeeding (isSubagent=%s)', async (isSubagent) => {
+    const { fixture, agent, profile, model } = await createRecoveryFixture();
+    const error = new Error('Usage limit reached');
+    model.doStream = vi.fn(async () => ({
+      stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: 'error', error });
+          controller.close();
+        },
+      }),
+    }));
+    vi.mocked(agent['modelManager'].isStreamingDisabled).mockReturnValue(false);
+    Object.assign(agent['modelManager'], { isToolCallStreamingDisabled: vi.fn(() => false) });
+
+    const run = agent.runAgent(fixture.task, { ...profile, isSubagent }, 'Resolve conflicts', 'conflict-resolution', undefined, [], [], undefined, false);
+
+    if (isSubagent) {
+      await expect(run).rejects.toBe(error);
+      expect(fixture.task.updateTask).not.toHaveBeenCalled();
+    } else {
+      await expect(run).resolves.toBeDefined();
+      expect(fixture.task.updateTask).toHaveBeenCalledWith({ state: DefaultTaskState.Interrupted });
+    }
+    expect(model.doStream).toHaveBeenCalledOnce();
+    expect(agent.isRunning()).toBe(false);
+  });
+
   it.each([ContextCompactionType.Smart, ContextCompactionType.Compact])('checkpoints the actual child compaction path (%s)', async (compactionType) => {
     const { fixture, agent, profile } = await createRecoveryFixture();
     vi.mocked(agent['compactMessagesIfNeeded']).mockRestore();
@@ -249,8 +314,10 @@ describe('Agent execution recovery', () => {
     };
     const compacted: ContextMessage[] = [user, { id: 'summary', role: 'assistant', content: 'COMPACTED_CHILD_SUMMARY' }];
     await fixture.durability.finishStep('execution', [user, old]);
-    const method = compactionType === ContextCompactionType.Smart ? 'smartCompactMessages' : 'generateCompactedSummary';
-    const summary = vi.spyOn(compaction, method).mockResolvedValue(compacted);
+    const summary =
+      compactionType === ContextCompactionType.Smart
+        ? vi.spyOn(compaction, 'smartCompactToTokenTarget').mockResolvedValue({ messages: compacted, level: compaction.CompactionLevel.One, tokensAfter: 1 })
+        : vi.spyOn(compaction, 'generateCompactedSummary').mockResolvedValue(compacted);
     try {
       await agent['compactMessagesIfNeeded'](
         fixture.task,
@@ -490,5 +557,20 @@ describe('finalized model output', () => {
       value: { aiderDeskRecovery: 'finalizationInterrupted' },
     });
     expect(toModelOutput).not.toHaveBeenCalled();
+  });
+});
+
+describe('tool finalization cancellation', () => {
+  it('passes the execution abort signal to onToolFinished', async () => {
+    const fixture = createFixture();
+    const controller = new AbortController();
+    const tools = fixture.wrap({ service: { inputSchema: z.object({}), execute: async () => 'done' } });
+    await tools.service.execute!({}, { ...options('call'), abortSignal: controller.signal });
+    expect(fixture.dispatchEvent).toHaveBeenCalledWith(
+      'onToolFinished',
+      expect.objectContaining({ abortSignal: controller.signal }),
+      fixture.task.project,
+      fixture.task,
+    );
   });
 });

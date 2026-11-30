@@ -1,10 +1,12 @@
-import { lstatSync } from 'fs';
+import { existsSync, lstatSync } from 'fs';
 
+import { UpdatedFilesGroupMode } from '@common/types';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { GitManager } from '../git-manager';
 
 import { execWithShellPath } from '@/utils';
+import logger from '@/logger';
 
 vi.mock('@/logger', () => ({
   default: {
@@ -77,7 +79,7 @@ describe('GitManager - getUpdatedFiles symlink filtering', () => {
       if (command === 'git rev-parse HEAD') {
         return { stdout: 'abc123\n', stderr: '' };
       }
-      if (command === 'git diff --numstat -z -M HEAD') {
+      if (command === 'git diff --raw --numstat -z -M HEAD') {
         return { stdout: '3\t2\tsrc/main/file.ts\0-\t-\tresources/linux\0', stderr: '' };
       }
       return { stdout: '', stderr: '' };
@@ -105,7 +107,7 @@ describe('GitManager - getUpdatedFiles symlink filtering', () => {
       if (command === 'git merge-base HEAD main') {
         return { stdout: 'abc123\n', stderr: '' };
       }
-      if (command === 'git diff --numstat -z -M abc123 --') {
+      if (command === 'git diff --raw --numstat -z -M abc123 --') {
         return { stdout: '5\t1\tsrc/app.ts\0-\t-\tnode_modules\0', stderr: '' };
       }
       return { stdout: '', stderr: '' };
@@ -121,7 +123,7 @@ describe('GitManager - getUpdatedFiles symlink filtering', () => {
     expect(result).toHaveLength(1);
     expect(result[0].path).toBe('src/app.ts');
     expect(execWithShellPath).toHaveBeenCalledWith(['git', 'merge-base', 'HEAD', 'main'], { cwd: testPath });
-    expect(execWithShellPath).toHaveBeenCalledWith(['git', 'diff', '--numstat', '-z', '-M', 'abc123', '--'], { cwd: testPath });
+    expect(execWithShellPath).toHaveBeenCalledWith(['git', 'diff', '--raw', '--numstat', '-z', '-M', 'abc123', '--'], { cwd: testPath });
   });
 
   it('should fall back to mainBranch when merge-base fails in worktree flat mode', async () => {
@@ -132,7 +134,7 @@ describe('GitManager - getUpdatedFiles symlink filtering', () => {
       if (command.startsWith('git merge-base HEAD')) {
         throw new Error('fatal: ambiguous argument');
       }
-      if (command === 'git diff --numstat -z -M main --') {
+      if (command === 'git diff --raw --numstat -z -M main --') {
         return { stdout: '5\t1\tsrc/app.ts\0', stderr: '' };
       }
       return { stdout: '', stderr: '' };
@@ -147,7 +149,7 @@ describe('GitManager - getUpdatedFiles symlink filtering', () => {
 
     expect(result).toHaveLength(1);
     expect(result[0].path).toBe('src/app.ts');
-    expect(execWithShellPath).toHaveBeenCalledWith(['git', 'diff', '--numstat', '-z', '-M', 'main', '--'], { cwd: testPath });
+    expect(execWithShellPath).toHaveBeenCalledWith(['git', 'diff', '--raw', '--numstat', '-z', '-M', 'main', '--'], { cwd: testPath });
   });
 
   it('should filter out symlink paths in worktree grouped uncommitted changes', async () => {
@@ -158,13 +160,13 @@ describe('GitManager - getUpdatedFiles symlink filtering', () => {
       if (command.startsWith('git log')) {
         return { stdout: 'abc123|Test commit\n', stderr: '' };
       }
-      if (command.startsWith('git diff-tree --no-commit-id -r -M --numstat -z abc123')) {
+      if (command.startsWith('git diff-tree --no-commit-id -r -M --raw --numstat -z abc123')) {
         return { stdout: '2\t1\tsrc/main/file.ts\0-\t-\tresources/linux\0', stderr: '' };
       }
       if (command === 'git rev-parse HEAD') {
         return { stdout: 'abc123\n', stderr: '' };
       }
-      if (command === 'git diff --numstat -z -M HEAD') {
+      if (command === 'git diff --raw --numstat -z -M HEAD') {
         return { stdout: '1\t1\tsrc/uncommitted.ts\0-\t-\tresources/linux\0', stderr: '' };
       }
       return { stdout: '', stderr: '' };
@@ -191,7 +193,7 @@ describe('GitManager - getUpdatedFiles symlink filtering', () => {
       if (command.startsWith('git log')) {
         return { stdout: 'abc123|Test commit\n', stderr: '' };
       }
-      if (command.startsWith('git diff-tree --no-commit-id -r -M --numstat -z abc123')) {
+      if (command.startsWith('git diff-tree --no-commit-id -r -M --raw --numstat -z abc123')) {
         return { stdout: '2\t1\tsrc/main/file.ts\0-\t-\tresources/linux\0', stderr: '' };
       }
       if (command === 'git rev-parse HEAD') {
@@ -229,7 +231,7 @@ describe('GitManager - untracked files', () => {
   it('should preserve tracked files with unstaged changes', async () => {
     (execWithShellPath as Mock).mockImplementation(async (input: string | string[]) => {
       const command = Array.isArray(input) ? input.join(' ') : input;
-      if (command === 'git diff --numstat -z -M HEAD') {
+      if (command === 'git diff --raw --numstat -z -M HEAD') {
         return { stdout: '1\t1\tsrc/modified.ts\0', stderr: '' };
       }
       if (command.startsWith('git diff --unified=3 HEAD')) {
@@ -288,21 +290,22 @@ describe('GitManager - untracked files', () => {
 
     await gitManager.addFileToGit(testPath, 'src/new file.ts');
 
-    expect(execWithShellPath).toHaveBeenCalledWith('git add -- "src/new file.ts"', { cwd: testPath });
+    expect(execWithShellPath).toHaveBeenCalledWith(['git', 'add', '--', 'src/new file.ts'], { cwd: testPath });
   });
 
-  it('should escape shell substitutions when adding a file to Git', async () => {
+  it('should pass shell substitutions literally as argv when adding a file to Git (no shell)', async () => {
     (execWithShellPath as Mock).mockResolvedValue({ stdout: '', stderr: '' });
 
-    await gitManager.addFileToGit(testPath, 'src/$HOME-`command`-"quoted".ts');
+    const maliciousPath = 'src/$HOME-`command`-"quoted"-$(touch pwned).ts';
+    await gitManager.addFileToGit(testPath, maliciousPath);
 
-    expect(execWithShellPath).toHaveBeenCalledWith('git add -- "src/\\$HOME-\\`command\\`-\\"quoted\\".ts"', { cwd: testPath });
+    expect(execWithShellPath).toHaveBeenCalledWith(['git', 'add', '--', maliciousPath], { cwd: testPath });
   });
 
   it('should retry with -A -f when git add fails for a gitignored file', async () => {
     (execWithShellPath as Mock).mockImplementation(async (input: string | string[]) => {
       const command = Array.isArray(input) ? input.join(' ') : input;
-      if (command === 'git add -- ".aider-desk/rules/CONVENTIONS.md"') {
+      if (command === 'git add -- .aider-desk/rules/CONVENTIONS.md') {
         throw new Error('The following paths are ignored by one of your .gitignore files');
       }
       return { stdout: '', stderr: '' };
@@ -310,13 +313,13 @@ describe('GitManager - untracked files', () => {
 
     await gitManager.addFileToGit(testPath, '.aider-desk/rules/CONVENTIONS.md');
 
-    expect(execWithShellPath).toHaveBeenCalledWith('git add -A -f -- ".aider-desk/rules/CONVENTIONS.md"', { cwd: testPath });
+    expect(execWithShellPath).toHaveBeenCalledWith(['git', 'add', '-A', '-f', '--', '.aider-desk/rules/CONVENTIONS.md'], { cwd: testPath });
   });
 
   it('should retry with -A -f when git add fails for a deleted file', async () => {
     (execWithShellPath as Mock).mockImplementation(async (input: string | string[]) => {
       const command = Array.isArray(input) ? input.join(' ') : input;
-      if (command === 'git add -- "patches/@legendapp+list+3.3.7.patch"') {
+      if (command === 'git add -- patches/@legendapp+list+3.3.7.patch') {
         throw new Error("fatal: pathspec 'patches/@legendapp+list+3.3.7.patch' did not match any files");
       }
       return { stdout: '', stderr: '' };
@@ -324,7 +327,7 @@ describe('GitManager - untracked files', () => {
 
     await gitManager.addFileToGit(testPath, 'patches/@legendapp+list+3.3.7.patch');
 
-    expect(execWithShellPath).toHaveBeenCalledWith('git add -A -f -- "patches/@legendapp+list+3.3.7.patch"', { cwd: testPath });
+    expect(execWithShellPath).toHaveBeenCalledWith(['git', 'add', '-A', '-f', '--', 'patches/@legendapp+list+3.3.7.patch'], { cwd: testPath });
   });
 
   it('should not force-add a file when git add succeeds', async () => {
@@ -332,8 +335,8 @@ describe('GitManager - untracked files', () => {
 
     await gitManager.addFileToGit(testPath, 'src/file.ts');
 
-    expect(execWithShellPath).toHaveBeenCalledWith('git add -- "src/file.ts"', { cwd: testPath });
-    expect(execWithShellPath).not.toHaveBeenCalledWith('git add -A -f -- "src/file.ts"', expect.anything());
+    expect(execWithShellPath).toHaveBeenCalledWith(['git', 'add', '--', 'src/file.ts'], { cwd: testPath });
+    expect(execWithShellPath).not.toHaveBeenCalledWith(['git', 'add', '-A', '-f', '--', 'src/file.ts'], expect.anything());
   });
 });
 
@@ -439,5 +442,65 @@ describe('GitManager - getUpdatedFiles no HEAD (no commits)', () => {
     expect(result[0].path).toBe('src/app.ts');
     expect(result[0].additions).toBe(2);
     expect(result[0].diff).toBe('');
+  });
+});
+
+describe('GitManager - updated files process failures', () => {
+  const testPath = '/test/worktree';
+  let gitManager: GitManager;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    gitManager = new GitManager();
+    vi.spyOn(gitManager, 'isGitRepository').mockResolvedValue(true);
+    vi.mocked(existsSync).mockReturnValue(false);
+  });
+
+  it.each(['git rev-parse HEAD', 'git diff --raw --numstat -z -M HEAD', 'git ls-files --others --exclude-standard -z', 'git diff --name-only --diff-filter=U'])(
+    'should stop refreshing when the directory disappears during %s',
+    async (failedCommand) => {
+      const commands: string[] = [];
+      vi.mocked(execWithShellPath).mockImplementation(async (input) => {
+        const command = Array.isArray(input) ? input.join(' ') : input;
+        commands.push(command);
+        if (command === failedCommand) {
+          throw Object.assign(new Error('spawn /bin/sh ENOENT'), { code: 'ENOENT' });
+        }
+        return { stdout: '', stderr: '' };
+      });
+
+      expect(await gitManager.getUpdatedFiles(testPath)).toEqual([]);
+      expect(commands.at(-1)).toBe(failedCommand);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.debug).toHaveBeenCalledWith('Skipping updated files refresh: working directory no longer exists', { worktreePath: testPath });
+    },
+  );
+
+  it.each([UpdatedFilesGroupMode.Grouped, UpdatedFilesGroupMode.Flat])('should stop worktree refresh on launch failure in %s mode', async (groupMode) => {
+    vi.mocked(execWithShellPath).mockRejectedValue(Object.assign(new Error('spawn /bin/sh ENOENT'), { code: 'ENOENT' }));
+
+    expect(await gitManager.getUpdatedFiles(testPath, 'worktree', 'main', groupMode)).toEqual([]);
+    expect(execWithShellPath).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('should stop if the directory disappears during the empty-tree diff', async () => {
+    vi.mocked(execWithShellPath)
+      .mockRejectedValueOnce(Object.assign(new Error('HEAD not found'), { code: 128 }))
+      .mockRejectedValueOnce(Object.assign(new Error('spawn /bin/sh ENOENT'), { code: 'ENOENT' }));
+
+    expect(await gitManager.getUpdatedFiles(testPath)).toEqual([]);
+    expect(execWithShellPath).toHaveBeenCalledTimes(2);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each(['ENOENT', 'EACCES'])('should warn once for %s when the working directory still exists', async (code) => {
+    vi.mocked(existsSync).mockReturnValue(true);
+    const error = Object.assign(new Error(`spawn /bin/sh ${code}`), { code });
+    vi.mocked(execWithShellPath).mockRejectedValue(error);
+
+    expect(await gitManager.getUpdatedFiles(testPath)).toEqual([]);
+    expect(execWithShellPath).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith('Failed to get updated files:', { worktreePath: testPath, error });
   });
 });

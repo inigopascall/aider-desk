@@ -3,12 +3,23 @@ import { LoadingMessage } from '@common/types';
 import { MessageActions } from '@/components/message/MessageActions';
 import { TaskActivityIndicator } from '@/components/common/TaskActivityIndicator';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useTypingAnimation } from '@/hooks/useTypingAnimation';
 
 type Props = {
   message: LoadingMessage;
   baseDir: string;
   taskId: string;
   onInterrupt?: () => void;
+};
+
+/**
+ * Renders text with a typing animation. Mounted only when animations are enabled,
+ * so the typing timers never run otherwise.
+ */
+const TypingText = ({ text }: { text: string }) => {
+  const displayedText = useTypingAnimation(text);
+
+  return <span className="animate-pulse">{displayedText || ' '}</span>;
 };
 
 export const LoadingMessageBlock = ({ message, baseDir, taskId, onInterrupt }: Props) => {
@@ -26,9 +37,9 @@ export const LoadingMessageBlock = ({ message, baseDir, taskId, onInterrupt }: P
           <TaskActivityIndicator active className="absolute left-0 top-1/2 -translate-y-1/2" />
           <span className="absolute left-[18px] top-1/2 -translate-y-1/2">{message.content}</span>
         </span>
-        {message.actionIds && (
+        {message.actions && (
           <div className="flex flex-wrap justify-end">
-            <MessageActions actionIds={message.actionIds} baseDir={baseDir} taskId={taskId} onInterrupt={onInterrupt} />
+            <MessageActions actions={message.actions} baseDir={baseDir} taskId={taskId} onInterrupt={onInterrupt} />
           </div>
         )}
       </div>
@@ -38,11 +49,11 @@ export const LoadingMessageBlock = ({ message, baseDir, taskId, onInterrupt }: P
   return (
     <div className={`${baseClasses} text-text-secondary relative group flex items-center`}>
       <span className="flex-grow min-h-4">
-        <span className="animate-pulse">{message.content}</span>
+        <TypingText text={message.content} />
       </span>
-      {message.actionIds && (
+      {message.actions && (
         <div className="flex flex-wrap justify-end">
-          <MessageActions actionIds={message.actionIds} baseDir={baseDir} taskId={taskId} onInterrupt={onInterrupt} />
+          <MessageActions actions={message.actions} baseDir={baseDir} taskId={taskId} onInterrupt={onInterrupt} />
         </div>
       )}
     </div>

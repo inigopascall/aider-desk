@@ -1,14 +1,17 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 
+import { resolveAiderSettings } from '@common/aider';
 import { AVAILABLE_PROVIDERS, getDefaultProviderParams, LlmProvider, LlmProviderName } from '@common/agent';
 import { ProviderDefinition, ProviderToolApprovalHandler } from '@common/extensions';
 import {
   Model,
   ModelInfo,
+  ModelModality,
   ModelOverrides,
   ProviderModelsData,
   ProviderProfile,
+  ModelModalities,
   Reasoning,
   SettingsData,
   TlsPolicyRegistrar,
@@ -16,9 +19,11 @@ import {
   VoiceSession,
 } from '@common/types';
 import { extractProviderModel } from '@common/utils';
+import { resolveStreamingConfig } from '@common/streaming';
 
 import { anthropicProviderStrategy } from './providers/anthropic';
 import { anthropicCompatibleProviderStrategy } from './providers/anthropic-compatible';
+import { atlasCloudProviderStrategy } from './providers/atlascloud';
 import { azureProviderStrategy } from './providers/azure';
 import { bedrockProviderStrategy } from './providers/bedrock';
 import { cerebrasProviderStrategy } from './providers/cerebras';
@@ -40,6 +45,7 @@ import { openaiProviderStrategy } from './providers/openai';
 import { openaiCompatibleProviderStrategy } from './providers/openai-compatible';
 import { opencodeProviderStrategy } from './providers/opencode';
 import { opencodeGoProviderStrategy } from './providers/opencode-go';
+import { openLlmProviderStrategy } from './providers/openllm';
 import { openrouterProviderStrategy } from './providers/openrouter';
 import { requestyProviderStrategy } from './providers/requesty';
 import { syntheticProviderStrategy } from './providers/synthetic';
@@ -50,7 +56,7 @@ import type { RegisteredProvider } from '@/extensions/extension-manager';
 import type { SharedV4ProviderOptions } from '@ai-sdk/provider';
 import type { LanguageModel, LanguageModelUsage, ModelMessage, ToolSet } from 'ai';
 
-import { getDefaultUsageReport } from '@/models/providers/default';
+import { getDefaultModelInfo, getDefaultUsageReport } from '@/models/providers/default';
 import { AIDER_DESK_CACHE_DIR, AIDER_DESK_DATA_DIR } from '@/constants';
 import logger from '@/logger';
 import { Store } from '@/store';
@@ -62,7 +68,7 @@ const MODEL_LOAD_TIMEOUT_MS = 30_000;
 const MODELS_META_URL = 'https://models.dev/api.json';
 const MODELS_FILE = path.join(AIDER_DESK_DATA_DIR, 'models.json');
 const PROVIDER_MODELS_CACHE_FILE = path.join(AIDER_DESK_CACHE_DIR, 'provider-models.json');
-const PROVIDER_MODELS_CACHE_VERSION = 3;
+const PROVIDER_MODELS_CACHE_VERSION = 6;
 
 type ProviderModelsCache = {
   version: number;
@@ -83,6 +89,7 @@ type ModelsMetaResponse = Record<
           cache_read?: number;
           cache_write?: number;
         };
+        modalities?: { input: string[]; output: string[] };
         temperature?: boolean;
         limit: {
           context: number;
@@ -104,6 +111,7 @@ export class ModelManager {
   private providerRegistry: LlmProviderRegistry = {
     anthropic: anthropicProviderStrategy,
     'anthropic-compatible': anthropicCompatibleProviderStrategy,
+    atlascloud: atlasCloudProviderStrategy,
     azure: azureProviderStrategy,
     bedrock: bedrockProviderStrategy,
     cerebras: cerebrasProviderStrategy,
@@ -125,6 +133,7 @@ export class ModelManager {
     'openai-compatible': openaiCompatibleProviderStrategy,
     opencode: opencodeProviderStrategy,
     'opencode-go': opencodeGoProviderStrategy,
+    openllm: openLlmProviderStrategy,
     openrouter: openrouterProviderStrategy,
     requesty: requestyProviderStrategy,
     synthetic: syntheticProviderStrategy,
@@ -291,6 +300,12 @@ export class ModelManager {
           cacheReadInputTokenCost: modelData.cost?.cache_read ? modelData.cost.cache_read / 1_000_000 : undefined,
           cacheWriteInputTokenCost: modelData.cost?.cache_write ? modelData.cost.cache_write / 1_000_000 : undefined,
           useTemperature: modelData.temperature,
+          modalities: modelData.modalities
+            ? {
+                input: modelData.modalities.input.filter((value): value is ModelModality => Object.values(ModelModality).includes(value as ModelModality)),
+                output: modelData.modalities.output.filter((value): value is ModelModality => Object.values(ModelModality).includes(value as ModelModality)),
+              }
+            : undefined,
         } satisfies ModelInfo;
       }
     }
@@ -455,7 +470,8 @@ export class ModelManager {
     const enrichedModels = [...models];
 
     for (const model of enrichedModels) {
-      const modelInfo = strategy.getModelInfo ? strategy.getModelInfo(profile, model.id, this.modelsInfo) : undefined;
+      const modelInfo = strategy.getModelInfo?.(profile, model.id, this.modelsInfo);
+      model.modalities = model.modalities ?? modelInfo?.modalities ?? getDefaultModelInfo(profile, model.id, this.modelsInfo)?.modalities;
       if (modelInfo) {
         logger.debug(`Enriching model ${model.id} with info`, modelInfo);
 
@@ -507,7 +523,43 @@ export class ModelManager {
       }
     }
 
-    return enrichedModels;
+    return enrichedModels.map((model) => ({
+      ...model,
+      hasModalitiesOverride: providerModelOverrides.some((override) => override.id === model.id && override.modalities !== undefined),
+    }));
+  }
+
+  /**
+   * Resolves the effective input/output modalities for a model following the
+   * enrichment precedence (persisted override > provider-declared metadata >
+   * models.dev data). Unknown modalities remain undefined.
+   */
+  getModelModalities(providerId: string, modelId: string): ModelModalities | undefined {
+    const provider = this.getProviders().find((p) => p.id === providerId);
+
+    const cachedModel = this.providerModels[providerId]?.find((m) => m.id === modelId);
+    if (cachedModel?.modalities) {
+      return cachedModel.modalities;
+    }
+
+    const override = this.modelOverrides.find((modelOverride) => modelOverride.providerId === providerId && modelOverride.id === modelId);
+    if (override?.modalities) {
+      return override.modalities;
+    }
+
+    if (provider) {
+      const strategyModelInfo = this.providerRegistry[provider.provider.name]?.getModelInfo?.(provider, modelId, this.modelsInfo);
+      if (strategyModelInfo?.modalities) {
+        return strategyModelInfo.modalities;
+      }
+
+      const defaultModelInfo = getDefaultModelInfo(provider, modelId, this.modelsInfo);
+      if (defaultModelInfo?.modalities) {
+        return defaultModelInfo.modalities;
+      }
+    }
+
+    return undefined;
   }
 
   /**
@@ -591,6 +643,17 @@ export class ModelManager {
     }
   }
 
+  private createModelOverride(providerId: string, modelId: string, model: Model): Model {
+    const modelOverride: Model = {
+      ...model,
+      id: modelId,
+      providerId,
+      modalities: model.hasModalitiesOverride === false ? undefined : model.modalities,
+    };
+    delete modelOverride.hasModalitiesOverride;
+    return modelOverride;
+  }
+
   async upsertModel(providerId: string, modelId: string, model: Model): Promise<void> {
     await this.initPromise;
 
@@ -600,11 +663,7 @@ export class ModelManager {
 
     const existingIndex = this.modelOverrides.findIndex((m) => m.id === modelId && m.providerId === providerId);
 
-    const modelOverride: Model = {
-      ...model,
-      id: modelId,
-      providerId,
-    };
+    const modelOverride = this.createModelOverride(providerId, modelId, model);
 
     if (existingIndex >= 0) {
       this.modelOverrides[existingIndex] = modelOverride;
@@ -649,11 +708,7 @@ export class ModelManager {
     for (const { providerId, modelId, model } of modelUpdates) {
       const existingIndex = this.modelOverrides.findIndex((m) => m.id === modelId && m.providerId === providerId);
 
-      const modelOverride: Model = {
-        ...model,
-        id: modelId,
-        providerId,
-      };
+      const modelOverride = this.createModelOverride(providerId, modelId, model);
 
       if (existingIndex >= 0) {
         this.modelOverrides[existingIndex] = modelOverride;
@@ -707,7 +762,12 @@ export class ModelManager {
       };
     }
 
-    return strategy.getAiderMapping(provider, modelId, this.store.getSettings(), projectDir);
+    return strategy.getAiderMapping(
+      provider,
+      modelId,
+      resolveAiderSettings(this.store.getSettings(), this.store.getProjectSettings(projectDir).aider),
+      projectDir,
+    );
   }
 
   getModelSettings(providerId: string, modelId: string, useModelInfoFallback = false): Model | undefined {
@@ -824,23 +884,17 @@ export class ModelManager {
     return strategy.getCacheControl(llmProvider, modelObj);
   }
 
+  private getStreamingConfig(provider: ProviderProfile, modelId: string) {
+    const model = this.providerModels[provider.id]?.find((entry) => entry.id === modelId);
+    return resolveStreamingConfig(model, provider.provider, model?.providerOverrides);
+  }
+
   isStreamingDisabled(provider: ProviderProfile, modelId: string): boolean {
-    const llmProvider = provider.provider;
-    const models = this.providerModels[provider.id] || [];
-    const modelObj = models.find((m) => m.id === modelId);
+    return this.getStreamingConfig(provider, modelId).disableStreaming;
+  }
 
-    if (!modelObj) {
-      logger.warn(`Model ${modelId} not found in provider ${provider.id}, using provider settings for streaming`, {
-        modelId,
-        providerId: provider.id,
-        streamingDisabled: llmProvider.disableStreaming,
-      });
-      return llmProvider.disableStreaming ?? false;
-    }
-
-    return typeof modelObj.providerOverrides?.disableStreaming === 'boolean'
-      ? modelObj.providerOverrides.disableStreaming
-      : (llmProvider.disableStreaming ?? false);
+  isStreamingRequired(provider: ProviderProfile, modelId: string): boolean {
+    return this.getStreamingConfig(provider, modelId).requireStreaming;
   }
 
   isToolCallStreamingDisabled(provider: ProviderProfile, modelId: string): boolean {

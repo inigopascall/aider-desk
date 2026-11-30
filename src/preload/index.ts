@@ -87,6 +87,7 @@ const api: ApplicationAPI = {
   loadInputHistory: (baseDir) => ipcRenderer.invoke('load-input-history', baseDir),
   isOpenDialogSupported: () => true,
   showOpenDialog: (options: OpenDialogOptions) => ipcRenderer.invoke('show-open-dialog', options),
+  isGetPathForFileSupported: () => true,
   getPathForFile: (file) => webUtils.getPathForFile(file),
   getOpenProjects: () => ipcRenderer.invoke('get-open-projects'),
   checkProject: (baseDir) => ipcRenderer.invoke('check-project', baseDir),
@@ -116,6 +117,7 @@ const api: ApplicationAPI = {
     ipcRenderer.invoke('get-updated-file-contents', baseDir, taskId, filePath, commitHash, previousPath),
   addFileToGit: (baseDir, taskId, filePath) => ipcRenderer.invoke('add-file-to-git', baseDir, taskId, filePath),
   restoreFile: (baseDir, taskId, filePath, previousPath) => ipcRenderer.invoke('restore-file', baseDir, taskId, filePath, previousPath),
+  readImage: (baseDir, taskId, filePath) => ipcRenderer.invoke('read-image', baseDir, taskId, filePath),
   readFile: (baseDir, taskId, filePath) => ipcRenderer.invoke('read-file', baseDir, taskId, filePath),
   saveFile: (baseDir, taskId, filePath, content) => ipcRenderer.invoke('save-file', baseDir, taskId, filePath, content),
   generateCommitMessage: (baseDir, taskId, filePaths) => ipcRenderer.invoke('generate-commit-message', baseDir, taskId, filePaths),
@@ -161,7 +163,8 @@ const api: ApplicationAPI = {
     ipcRenderer.invoke('reload-mcp-server', serverName, config, projectDir),
   getMcpOAuthStatus: (serverName: string, config?: McpServerConfig, projectDir?: string) =>
     ipcRenderer.invoke('get-mcp-oauth-status', serverName, config, projectDir),
-  startMcpOAuth: (serverName: string, config?: McpServerConfig, projectDir?: string) => ipcRenderer.invoke('start-mcp-oauth', serverName, config, projectDir),
+  startMcpOAuth: (serverName: string, config?: McpServerConfig, projectDir?: string, reopen?: boolean) =>
+    ipcRenderer.invoke('start-mcp-oauth', serverName, config, projectDir, reopen),
   disconnectMcpOAuth: (serverName: string, config?: McpServerConfig, projectDir?: string) =>
     ipcRenderer.invoke('disconnect-mcp-oauth', serverName, config, projectDir),
   getMcpServers: () => ipcRenderer.invoke('get-mcp-servers'),
@@ -182,6 +185,7 @@ const api: ApplicationAPI = {
   updateExtension: (extensionId: string, repositoryUrl: string, projectDir?: string) =>
     ipcRenderer.invoke('update-extension', extensionId, repositoryUrl, projectDir),
   reloadExtension: (filePath: string, projectDir?: string) => ipcRenderer.invoke('reload-extension', filePath, projectDir),
+  getTaskStateDefinitions: (projectDir?: string) => ipcRenderer.invoke('get-task-state-definitions', projectDir),
   getExtensionUIComponents: (placement?: string, projectDir?: string, taskId?: string) =>
     ipcRenderer.invoke('get-extension-ui-components', placement, projectDir, taskId),
   getUIExtensionData: (extensionId: string, componentId: string, projectDir?: string, taskId?: string) =>
@@ -231,7 +235,8 @@ const api: ApplicationAPI = {
   deleteTask: (baseDir, id) => ipcRenderer.invoke('delete-task', baseDir, id),
   duplicateTask: (baseDir, taskId) => ipcRenderer.invoke('duplicate-task', baseDir, taskId),
   forkTask: (baseDir, taskId, messageId) => ipcRenderer.invoke('fork-task', baseDir, taskId, messageId),
-  getTasks: (baseDir) => ipcRenderer.invoke('get-tasks', baseDir),
+  forkTaskFromCheckpoint: (baseDir, taskId, checkpointId) => ipcRenderer.invoke('fork-task-from-checkpoint', baseDir, taskId, checkpointId),
+  getTasks: (baseDir, includeArchived = false) => ipcRenderer.invoke('get-tasks', baseDir, includeArchived),
   loadTask: (baseDir, taskId) => ipcRenderer.invoke('load-task', baseDir, taskId),
   loadWorkflowLogs: (baseDir, taskId) => ipcRenderer.invoke('load-workflow-logs', baseDir, taskId),
 
@@ -263,7 +268,7 @@ const api: ApplicationAPI = {
   compactConversation: (baseDir, taskId, mode, customInstructions) => ipcRenderer.invoke('compact-conversation', baseDir, taskId, mode, customInstructions),
   smartCompactConversation: (baseDir, taskId) => ipcRenderer.invoke('smart-compact-conversation', baseDir, taskId),
   honeConversation: (baseDir, taskId, preserveCount) => ipcRenderer.invoke('hone-conversation', baseDir, taskId, preserveCount),
-  undoContextChange: (baseDir, taskId) => ipcRenderer.invoke('undo-context-change', baseDir, taskId),
+  undoContextChange: (baseDir, taskId, checkpointId) => ipcRenderer.invoke('undo-context-change', baseDir, taskId, checkpointId),
   handoffConversation: (baseDir, taskId, focus) => ipcRenderer.invoke('handoff-conversation', baseDir, taskId, focus),
   runCodeChangeRequests: (baseDir, taskId, requests, createNewTask?) => ipcRenderer.send('run-code-change-requests', baseDir, taskId, requests, createNewTask),
   setZoomLevel: (level) => ipcRenderer.invoke('set-zoom-level', level),
@@ -844,8 +849,8 @@ const api: ApplicationAPI = {
   listGitBranches: (baseDir, taskId, includeRemote) => ipcRenderer.invoke('list-git-branches', baseDir, taskId, includeRemote),
   getSyncCommits: (baseDir, taskId, targetBranch) => ipcRenderer.invoke('get-sync-commits', baseDir, taskId, targetBranch),
   createGitBranch: (baseDir, taskId, name, startPoint, checkout) => ipcRenderer.invoke('create-git-branch', baseDir, taskId, name, startPoint, checkout),
-  checkoutGitBranch: (baseDir, taskId, branch, createTracking, takeOver) =>
-    ipcRenderer.invoke('checkout-git-branch', baseDir, taskId, branch, createTracking, takeOver),
+  checkoutGitBranch: (baseDir, taskId, branch, createTracking, takeOver, smartCheckout) =>
+    ipcRenderer.invoke('checkout-git-branch', baseDir, taskId, branch, createTracking, takeOver, smartCheckout),
   deleteGitBranch: (baseDir, taskId, branch, force) => ipcRenderer.invoke('delete-git-branch', baseDir, taskId, branch, force),
   mergeIntoCurrentBranch: (baseDir, taskId, branch) => ipcRenderer.invoke('merge-into-current-branch', baseDir, taskId, branch),
   rebaseOntoBranch: (baseDir, taskId, branch) => ipcRenderer.invoke('rebase-onto-branch', baseDir, taskId, branch),

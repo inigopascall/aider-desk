@@ -6,6 +6,11 @@ on:
     - cron: '0 0 * * *'
   workflow_dispatch: # Allow manual trigger
 
+# Skip the onnxruntime-node GPU package download (embeddings run on CPU; onnxruntime-node
+# 1.30+ fetches a ~270 MB CUDA EP from NuGet by default on linux/x64 and fails fatally if unreachable)
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   update-dependencies:
     name: Update AI SDK Dependencies
@@ -23,7 +28,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22.17.0'
+          node-version: '22.23.4'
 
       - name: Install dependencies
         run: npm install
@@ -48,6 +53,7 @@ jobs:
             "@ai-sdk/openai"
             "@ai-sdk/openai-compatible"
             "@ai-sdk/provider"
+            "@ai-sdk/provider-utils"
             "@openrouter/ai-sdk-provider"
             "ollama-ai-provider-v2"
           )
@@ -60,10 +66,10 @@ jobs:
           for package in "${packages[@]}"; do
             echo "Checking $package..."
 
-            # Get current version from package.json
-            current_version=$(cat package.json | jq -r ".dependencies[\"$package\"] // empty")
+            # Get current version from dependencies or string overrides in package.json
+            current_version=$(jq -r --arg pkg "$package" '[.dependencies[$pkg], .overrides[$pkg]] | map(select(type == "string")) | .[0] // empty' package.json)
             if [ -z "$current_version" ]; then
-              echo "Package $package not found in dependencies, skipping..."
+              echo "Package $package not found in dependencies or string overrides, skipping..."
               continue
             fi
 
@@ -106,7 +112,9 @@ jobs:
               # like @huggingface/transformers); keys are never created.
               tmp=$(mktemp)
               jq --arg pkg "$package" --arg ver "$latest_clean" '
-                .dependencies[$pkg] = $ver
+                if (.dependencies[$pkg]? |type) == "string"
+                then .dependencies[$pkg] = $ver
+                else . end
                 | if (.overrides[$pkg]? |type) == "string"
                   then .overrides[$pkg] = $ver
                   else . end

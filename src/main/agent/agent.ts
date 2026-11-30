@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 
+import { cloneDeep } from 'lodash';
 import { createToolRecoveryNotice, isToolRecoveryNotice, ToolRecoveryCode, DEFAULT_TOOL_RECOVERY_MODES } from '@common/tool-recovery';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -18,6 +19,7 @@ import {
   ModelCallSettings,
   PromptContext,
   ProviderProfile,
+  SettingsData,
   ToolApprovalState,
   ToolRecoveryMode,
   UsageReportData,
@@ -29,6 +31,7 @@ import {
   generateText,
   asSchema,
   InvalidToolInputError,
+  type LanguageModel,
   type ModelMessage,
   NoSuchToolError,
   Output,
@@ -56,6 +59,7 @@ import {
 } from '@common/tools';
 import { EXTENSION_ORIGIN } from '@common/extensions';
 
+import { generateOnce } from './generate-once';
 import { createPowerToolset } from './tools/power';
 import { createTodoToolset } from './tools/todo';
 import { createSearchParentTaskTool, createTasksToolset } from './tools/tasks';
@@ -66,7 +70,6 @@ import { createSkillsToolset } from './tools/skills';
 import { McpManager } from './mcp-manager';
 import { AssistantMessageState, StepResultQueue } from './assistant-message-state';
 import { ApprovalManager } from './tools/approval-manager';
-import { convertImageToolResults } from './message-preparation/provider-compatibility';
 import {
   estimateMessageTokens,
   extractPromptContextFromToolResult,
@@ -78,7 +81,15 @@ import {
   limitContextFileText,
 } from './utils';
 import { extractReasoningMiddleware } from './middlewares/extract-reasoning-middleware';
-import { CompactionLevel, generateCompactedSummary, getReloadableMessages, getSubagentOldResultIds, smartCompactMessages } from './compaction';
+import {
+  CompactionLevel,
+  estimateContextMessageTokens,
+  formatSmartCompactionResult,
+  generateCompactedSummary,
+  getReloadableMessages,
+  getSubagentOldResultIds,
+  smartCompactToTokenTarget,
+} from './compaction';
 import { sanitizeMessagesForModel } from './message-sanitizer';
 import {
   buildContextUsageBreakdown,
@@ -89,7 +100,7 @@ import {
 } from './context-usage';
 import { buildContextFilesUpdateNote, diffContextFiles, getContextFileKey } from './context-files-refresh';
 
-import type { ExtensionToolOrigin, ToolsetToolEntry } from '@common/extensions';
+import type { ContextGenerationOptions, ContextGenerationResult, ExtensionToolOrigin, ToolsetToolEntry } from '@common/extensions';
 import type { TextPart } from '@ai-sdk/provider-utils';
 import type { z } from 'zod';
 import type { LanguageModelV4 } from '@ai-sdk/provider';
@@ -101,7 +112,7 @@ import { getRuleFileAbsolutePaths, resolveSelectionPath } from '@/task/context-s
 import { Task } from '@/task';
 import { Store } from '@/store';
 import logger from '@/logger';
-import { prepareMessagesForModel } from '@/agent/message-preparation';
+import { prepareMessagesForModel, type PreparedMessagesOptions } from '@/agent/message-preparation';
 import { ModelManager } from '@/models/model-manager';
 import { getReasoningForCall, isTaskMainAgent, resolveEffectiveModelSettings, resolveEffectiveReasoning } from '@/models/effective-model-settings';
 import { TelemetryManager } from '@/telemetry/telemetry-manager';
@@ -112,6 +123,23 @@ import { McpConfigManager } from '@/agent/mcp-config-manager';
 import { ExtensionManager } from '@/extensions/extension-manager';
 
 const MAX_RETRIES = 3;
+const SMART_COMPACTION_TARGET_RATIO = 0.9;
+
+// Matches the initial user request in prepared messages, tolerating appended
+// compaction notes merged into the same user message.
+const isInitialUserRequest = (message: ModelMessage, firstUserMessage: ContextUserMessage): boolean => {
+  if (message.role !== 'user') {
+    return false;
+  }
+  if (typeof firstUserMessage.content !== 'string') {
+    return message.content === firstUserMessage.content;
+  }
+  if (typeof message.content === 'string') {
+    return message.content === firstUserMessage.content || message.content.startsWith(`${firstUserMessage.content}\n\n`);
+  }
+  const firstTextPart = Array.isArray(message.content) ? message.content.find((part) => part.type === 'text') : undefined;
+  return !!firstTextPart && (firstTextPart as TextPart).text.startsWith(firstUserMessage.content);
+};
 
 export class Agent {
   private readonly wrappedTools = new WeakSet<object>();
@@ -217,7 +245,7 @@ export class Agent {
         imageParts.push({
           type: 'file',
           data: file!.imageBase64,
-          mediaType: 'image',
+          mediaType: file!.mimeType ?? 'image',
         });
       } else if (!file!.isImage && file!.content) {
         // Add to textFileContents array
@@ -349,7 +377,7 @@ export class Agent {
                 imageParts.push({
                   type: 'file',
                   data: imageBase64,
-                  mediaType: 'image',
+                  mediaType: detected.mime,
                 });
                 continue;
               }
@@ -681,7 +709,7 @@ export class Agent {
             {
               const finished = await this.extensionManager.dispatchEvent(
                 'onToolFinished',
-                { toolCallId: options.toolCallId, toolName, agentProfile: profile, input: effectiveInput, output: result },
+                { toolCallId: options.toolCallId, toolName, agentProfile: profile, input: effectiveInput, output: result, abortSignal: options.abortSignal },
                 task.project,
                 task,
               );
@@ -742,7 +770,7 @@ export class Agent {
     const projectProfiles = this.agentProfileManager.getProjectProfiles(task.project);
     const providers = this.modelManager.getProviders();
 
-    let provider = providers.find((p) => p.id === profile.provider);
+    let initiallyResolvedProvider = providers.find((p) => p.id === profile.provider);
     let modelName = profile.model;
     // Task overrides apply only to the task's own main agent; sub-agents, workflow and internal agents ignore them.
     const taskAgentProfileId = task.getTaskAgentProfileId();
@@ -756,7 +784,7 @@ export class Agent {
       ...(reasoningForCall && { reasoning: reasoningForCall }),
     };
 
-    if (provider) {
+    if (initiallyResolvedProvider) {
       // Register an abort controller for the duration of the onAgentStarted dispatch so that
       // agent runs driven by extensions (which return blocked: true) are visible via isRunning().
       // This way Task.isPromptRunning() reports busy while such a run is in progress and
@@ -775,7 +803,7 @@ export class Agent {
             mode,
             prompt,
             agentProfile: profile,
-            providerProfile: provider,
+            providerProfile: initiallyResolvedProvider,
             model: modelName,
             promptContext,
             contextMessages,
@@ -793,7 +821,7 @@ export class Agent {
           return [];
         }
         profile = extensionResult.agentProfile;
-        provider = extensionResult.providerProfile;
+        initiallyResolvedProvider = extensionResult.providerProfile;
         modelName = extensionResult.model;
         prompt = extensionResult.prompt;
         promptContext = extensionResult.promptContext;
@@ -801,10 +829,7 @@ export class Agent {
         contextFiles = extensionResult.contextFiles;
         systemPrompt = extensionResult.systemPrompt;
         images = extensionResult.images ?? images;
-        if (extensionResult.skillsToActivate && extensionResult.skillsToActivate.length > 0) {
-          const enabledSkillNames = new Set((await task.getSkillManager().getEnabledSkills()).map((skill) => skill.name));
-          skillsToActivate = extensionResult.skillsToActivate.filter((skillName) => enabledSkillNames.has(skillName));
-        }
+        skillsToActivate = extensionResult.skillsToActivate;
         modelCallSettings = {
           ...modelCallSettings,
           ...extensionResult.modelCallSettings,
@@ -912,15 +937,15 @@ export class Agent {
       }
     }
 
-    if (!provider) {
+    if (!initiallyResolvedProvider) {
       logger.error(`Provider ${profile.provider} not found`);
       task.addLogMessage('error', 'Selected model is not configured. Select another model and try again.', true, promptContext);
       return resultMessages;
     }
 
-    // Store resolved provider for use in retry logic
-    const resolvedProvider = provider;
-    const targetModelId = buildProviderModelId(provider.id, modelName);
+    let provider = initiallyResolvedProvider;
+    // The model the run starts on; only it may resume stored provider metadata.
+    const initialModelId = buildProviderModelId(provider.id, modelName);
 
     this.telemetryManager.captureAgentRun(profile, task.task, Object.keys(this.mcpConfigManager.getMergedServers(task.getProjectDir())).length);
 
@@ -947,14 +972,11 @@ export class Agent {
       this.abortControllers.set(controllerId, newController);
     }
     const effectiveAbortSignal = modelCallSettings.abortSignal || (controllerId ? this.abortControllers.get(controllerId)?.signal : undefined);
-    const cacheControl = this.modelManager.getCacheControl(provider, modelName);
-    const providerParameters = this.modelManager.getProviderParameters(provider, modelName, modelCallSettings.reasoning);
-    const providerOptions = this.modelManager.getProviderOptions(provider, modelName, modelCallSettings?.reasoning);
 
-    const firstUserMessage = contextMessages.length > 0 ? contextMessages[0] : null;
-    let messages = await this.prepareMessages(task, profile, contextMessages, contextFiles, targetModelId);
+    const firstUserMessage = contextMessages.find((message) => message.role === 'user');
+    let messages = await this.prepareMessages(task, profile, contextMessages, contextFiles);
     const initialUserRequestMessageIndex = firstUserMessage
-      ? messages.findIndex((message) => message.role === 'user' && message.content === firstUserMessage.content)
+      ? messages.findIndex((message) => isInitialUserRequest(message, firstUserMessage))
       : messages.length;
 
     // add user message and skill activation messages (skills right after the
@@ -999,7 +1021,7 @@ export class Agent {
     }
 
     const approvalManager = new ApprovalManager(task, profile);
-    const toolSet = await this.getAvailableTools(
+    let toolSet = await this.getAvailableTools(
       task,
       mode,
       profile,
@@ -1062,37 +1084,19 @@ export class Agent {
         resultMessages.push(...recovered);
       }
 
-      logger.debug('Creating LLM model', {
-        providerId: provider.id,
-        providerName: provider.provider.name,
-        modelName: modelName,
-      });
-
-      const resumableProviderMetadata =
-        task.task.lastAgentProviderMetadataModel === targetModelId ? task.task.lastAgentProviderMetadata : undefined;
+      // Stored provider metadata is only resumed by the model that produced it.
+      const resumableProviderMetadata = task.task.lastAgentProviderMetadataModel === initialModelId ? task.task.lastAgentProviderMetadata : undefined;
 
       if (task.task.lastAgentProviderMetadata && !resumableProviderMetadata) {
         logger.info('Skipping stored provider metadata: produced by a different model', {
           taskId: task.taskId,
           storedModel: task.task.lastAgentProviderMetadataModel,
-          targetModelId,
+          targetModelId: initialModelId,
         });
       }
 
-      const model = await this.modelManager.createLlm(
-        provider,
-        modelName,
-        settings,
-        task.getProjectDir(),
-        toolSet,
-        systemPrompt,
-        resumableProviderMetadata,
-        task.task.id,
-        approvalManager.createProviderToolApprovalHandler(toolSet),
-      );
-      logger.debug('LLM model created successfully', {
-        model: typeof model !== 'string' ? model.modelId : model,
-      });
+      let model = await this.createAgentModel(task, provider, modelName, settings, toolSet, systemPrompt, approvalManager, resumableProviderMetadata);
+      let switchedModel = false;
 
       // repairToolCall function that attempts to repair tool calls
       const repairToolCall = async ({ toolCall, tools, error, messages, system }) => {
@@ -1139,36 +1143,43 @@ export class Agent {
         // Attempt generic repair for other types of errors
         try {
           logger.warn(`Attempting generic repair for tool call error: ${toolCall.toolName}`);
-          const result = await generateText({
-            model,
-            system,
-            messages: [
-              ...messages,
-              {
-                role: 'assistant',
-                parts: [
+          const result = await generateOnce(
+            {
+              model,
+              system,
+              // Outbound messages are sanitized for the model that is active now.
+              messages: sanitizeMessagesForModel(
+                [
+                  ...messages,
                   {
-                    type: 'tool-call',
-                    toolCallId: toolCall.toolCallId,
-                    toolName: toolCall.toolName,
-                    input: JSON.stringify(toolCall.input),
+                    role: 'assistant',
+                    parts: [
+                      {
+                        type: 'tool-call',
+                        toolCallId: toolCall.toolCallId,
+                        toolName: toolCall.toolName,
+                        input: JSON.stringify(toolCall.input),
+                      },
+                    ],
+                  },
+                  {
+                    role: 'tool' as const,
+                    parts: [
+                      {
+                        type: 'tool-result',
+                        toolCallId: toolCall.toolCallId,
+                        toolName: toolCall.toolName,
+                        result: error.message,
+                      },
+                    ],
                   },
                 ],
-              },
-              {
-                role: 'tool' as const,
-                parts: [
-                  {
-                    type: 'tool-result',
-                    toolCallId: toolCall.toolCallId,
-                    toolName: toolCall.toolName,
-                    result: error.message,
-                  },
-                ],
-              },
-            ],
-            tools,
-          });
+                buildProviderModelId(provider.id, modelName),
+              ),
+              tools,
+            },
+            this.modelManager.isStreamingRequired(provider, modelName),
+          );
 
           logger.debug('Repair tool call result:', result);
           const newToolCall = result.toolCalls.find((newToolCall) => newToolCall.toolName === toolCall.toolName);
@@ -1185,37 +1196,35 @@ export class Agent {
         }
       };
 
-      // Get the model to use its temperature and max output tokens settings
-      const modelSettings = this.modelManager.getModelSettings(provider.id, modelName);
-      const effectiveModelSettings = resolveEffectiveModelSettings({
-        profile,
-        taskAgentProfileId,
-        overrides: taskOverrides,
-        model: modelSettings,
-        getProviderParameters: () => providerParameters,
-      });
-      const effectiveTemperature = effectiveModelSettings.temperature.value;
-      const isTemperatureLocked = effectiveModelSettings.temperature.locked;
-      const effectiveMaxOutputTokens = profile.maxTokens ?? modelSettings?.maxOutputTokens;
+      let allowAttachmentWarnings = true;
 
-      logger.debug('Parameters:', {
-        model: typeof model !== 'string' ? model.modelId : model,
-        temperature: effectiveTemperature,
-        maxOutputTokens: effectiveMaxOutputTokens,
-        minTimeBetweenToolCalls: profile.minTimeBetweenToolCalls,
-        ...providerParameters,
-      });
-
-      const getBaseModelCallParams = async () => {
+      const getBaseModelCallParams = async (onToolExecutionStart: () => void) => {
+        const cacheControl = this.modelManager.getCacheControl(provider, modelName);
+        const providerParameters = this.modelManager.getProviderParameters(provider, modelName, modelCallSettings.reasoning);
+        const providerOptions = this.modelManager.getProviderOptions(provider, modelName, modelCallSettings?.reasoning);
+        const modelSettings = this.modelManager.getModelSettings(provider.id, modelName);
+        // Temperature is resolved for the model that is active for this call.
+        const effectiveModelSettings = resolveEffectiveModelSettings({
+          profile,
+          taskAgentProfileId,
+          overrides: taskOverrides,
+          model: modelSettings,
+          getProviderParameters: () => providerParameters,
+        });
+        const effectiveTemperature = effectiveModelSettings.temperature.value;
+        const isTemperatureLocked = effectiveModelSettings.temperature.locked;
+        // Outbound messages are sanitized for the active model before cache markers are attached.
         const optimizedMessages = await prepareMessagesForModel(
-          sanitizeMessagesForModel(messages, targetModelId),
+          sanitizeMessagesForModel(messages, buildProviderModelId(provider.id, modelName)),
           cacheControl,
           task,
           profile,
           projectProfiles,
           initialUserRequestMessageIndex,
           this.extensionManager,
+          this.getAttachmentFilterOptions(provider.id, modelName, allowAttachmentWarnings),
         );
+        allowAttachmentWarnings = false;
 
         return {
           providerOptions,
@@ -1228,14 +1237,16 @@ export class Agent {
           instructions: systemPrompt,
           messages: optimizedMessages,
           tools: toolSet,
-          maxOutputTokens: effectiveMaxOutputTokens,
+          maxOutputTokens: profile.maxTokens ?? modelSettings?.maxOutputTokens,
           maxRetries: MAX_RETRIES,
           temperature: effectiveTemperature,
           telemetry: this.getTelemetrySettings(),
           ...modelCallSettings,
+          ...(switchedModel ? { headers: undefined } : {}),
           ...providerParameters,
           // Enforced last: a model that does not accept a custom temperature never receives one, whatever an extension set.
           ...(isTemperatureLocked ? { temperature: undefined } : {}),
+          onToolExecutionStart,
           onLanguageModelCallEnd: (event: LanguageModelCallEndEvent<ToolSet>) => {
             if (!isDurable) {
               return;
@@ -1257,12 +1268,51 @@ export class Agent {
         };
       };
 
+      const applyModelSwitch = async (targetModelId: string, logReason?: 'error' | 'step'): Promise<boolean> => {
+        const switched = await this.switchModelRuntime({
+          modelId: targetModelId,
+          profile,
+          provider,
+          modelName,
+          task,
+          mode,
+          settings,
+          systemPrompt,
+          contextMessages,
+          resultMessages,
+          messages,
+          approvalManager,
+          abortSignal: effectiveAbortSignal,
+          promptContext,
+        });
+        if (!switched) {
+          return false;
+        }
+        profile = switched.profile;
+        provider = switched.provider;
+        modelName = switched.modelName;
+        toolSet = switched.toolSet;
+        model = switched.model;
+        messages = switched.messages;
+        switchedModel = true;
+        allowAttachmentWarnings = true;
+        if (logReason === 'error') {
+          task.addLogMessage('warning', `Model request failed. Continuing with ${switched.provider.name} / ${switched.modelName}.`, false, promptContext);
+        }
+        return true;
+      };
+
       let iterationCount = 0;
       let retryCount = 0;
+      let consecutiveErrorContinues = 0;
+      let retryWithoutAdvancingStep = false;
+      let needsCompactionCheck = false;
 
       while (true) {
         logger.info(`Starting iteration ${iterationCount}`, { task: task.taskId });
-        iterationCount++;
+        if (!retryWithoutAdvancingStep) {
+          iterationCount++;
+        }
 
         if (profile.maxIterations > 0 && iterationCount > profile.maxIterations) {
           logger.warn(`Max iterations (${profile.maxIterations}) reached. Stopping agent.`);
@@ -1296,9 +1346,15 @@ export class Agent {
           durability.beginStep(executionId!, currentResponseId);
         }
         let iterationError: unknown | null = null;
+        let stepProcessingError: unknown | null = null;
+        let deferredStreamError: unknown | null = null;
+        let thrownStreamError: unknown | null = null;
+        let generateTextError: unknown | null = null;
+        let completedStepResult: StepResult<typeof toolSet> | undefined;
         let finishReason: null | FinishReason = null;
         let currentStepMessages: ContextMessage[] = [];
-        let filteredStepMessages: ContextMessage[] = [];
+        let hasOutput = false;
+        let hasToolCalls = false;
         const assistantMessage = new AssistantMessageState();
 
         const onStepEnd = async (stepResult: StepResult<typeof toolSet>) => {
@@ -1315,46 +1371,24 @@ export class Agent {
           }
 
           try {
-            currentStepMessages = await this.processStep(currentResponseId, stepResult, task, provider, modelName, promptContext, effectiveAbortSignal);
-            const extensionResult = await this.extensionManager.dispatchEvent(
-              'onAgentStepFinished',
-              {
-                mode,
-                agentProfile: profile,
-                currentResponseId,
-                stepResult,
-                finishReason,
-                responseMessages: currentStepMessages,
-              },
-              task.project,
+            currentStepMessages = await this.processStep(
+              currentResponseId,
+              stepResult,
               task,
+              provider,
+              modelName,
+              promptContext,
+              effectiveAbortSignal,
+              !switchedModel,
             );
-            currentStepMessages = extensionResult.responseMessages;
-            finishReason = extensionResult.finishReason;
-
-            filteredStepMessages = this.filterResultMessages(currentStepMessages);
-
-            if (includeInContext && filteredStepMessages.length > 0) {
-              for (const message of filteredStepMessages) {
-                await task.addContextMessage(message);
-              }
-              await task.flushContext();
-            }
-
-            currentResponseId = uuidv4();
-            assistantMessage.reset();
-            streamingMessageIds.clear();
-
-            if (currentStepMessages.length > 0) {
-              // Reset retry count when we get a response
-              retryCount = 0;
-            }
+            completedStepResult = stepResult;
           } catch (error) {
             // The AI SDK swallows errors thrown in onStepEnd callbacks, so
             // capture them here to stop the loop instead of silently re-sending
             // the same prompt on the next iteration
             logger.error('Error processing step result:', error);
             iterationError = error;
+            stepProcessingError = error;
             if (typeof error === 'string') {
               task.addLogMessage('error', error, false, promptContext);
             } else if (error instanceof Error) {
@@ -1365,57 +1399,80 @@ export class Agent {
           }
         };
 
-        const extensionStepStartedResult = await this.extensionManager.dispatchEvent(
-          'onAgentStepStarted',
-          {
-            mode,
-            agentProfile: profile,
-            currentResponseId,
-            iterationCount,
-            messages: messages as ContextMessage[],
-          },
-          task.project,
-          task,
-        );
-        if (extensionStepStartedResult.messages) {
-          messages = extensionStepStartedResult.messages as ModelMessage[];
+        if (!retryWithoutAdvancingStep) {
+          const extensionStepStartedResult = await this.extensionManager.dispatchEvent(
+            'onAgentStepStarted',
+            {
+              mode,
+              agentProfile: profile,
+              currentResponseId,
+              iterationCount,
+              messages: messages as ContextMessage[],
+            },
+            task.project,
+            task,
+          );
+          if (extensionStepStartedResult.messages) {
+            messages = extensionStepStartedResult.messages as ModelMessage[];
+          }
         }
 
-        const shouldContinue = await this.compactMessagesIfNeeded(
-          task,
-          profile,
-          provider,
-          modelName,
-          userRequestMessage ?? findLastUserMessage([...contextMessages, ...resultMessages]) ?? undefined,
-          contextMessages,
-          contextFiles,
-          messages,
-          resultMessages,
-          promptContext,
-          effectiveAbortSignal,
-        );
+        if (!retryWithoutAdvancingStep || needsCompactionCheck) {
+          const shouldContinue = await this.compactMessagesIfNeeded(
+            task,
+            profile,
+            provider,
+            modelName,
+            userRequestMessage ?? findLastUserMessage([...contextMessages, ...resultMessages]) ?? undefined,
+            contextMessages,
+            contextFiles,
+            messages,
+            resultMessages,
+            promptContext,
+            effectiveAbortSignal,
+          );
 
-        if (!shouldContinue) {
-          logger.debug('Agent run aborted due to context compaction');
-          await task.updateTask({
-            state: DefaultTaskState.Delegated,
-          });
-          break;
+          if (!shouldContinue) {
+            logger.debug('Agent run aborted due to context compaction');
+            await task.updateTask({
+              state: DefaultTaskState.Delegated,
+            });
+            break;
+          }
         }
+        retryWithoutAdvancingStep = false;
+        needsCompactionCheck = false;
+        effectiveAbortSignal?.throwIfAborted();
+        const callParams = await getBaseModelCallParams(() => {
+          hasToolCalls = true;
+        });
+        effectiveAbortSignal?.throwIfAborted();
 
         if (this.modelManager.isStreamingDisabled(provider, modelName)) {
           logger.debug('Streaming disabled, using generateText');
-          await generateText({
-            ...(await getBaseModelCallParams()),
-            onStepEnd,
-            experimental_repairToolCall: repairToolCall,
-          });
+          try {
+            await generateText({
+              ...callParams,
+              onStepEnd,
+              experimental_repairToolCall: repairToolCall,
+            });
+          } catch (error) {
+            if (effectiveAbortSignal?.aborted) {
+              throw error;
+            }
+            if (stepProcessingError !== null && stepProcessingError === error) {
+              iterationError = error;
+            } else {
+              iterationError = error;
+              generateTextError = error;
+            }
+          }
         } else {
           logger.debug('Streaming enabled, using streamText');
           const toolCallStreamingDisabled = this.modelManager.isToolCallStreamingDisabled(provider, modelName);
           const streamedSteps = new StepResultQueue<StepResult<typeof toolSet>>();
           const result = streamText({
-            ...(await getBaseModelCallParams()),
+            ...callParams,
             experimental_transform: smoothStream({
               delayInMs: 20,
               chunking: 'line',
@@ -1425,18 +1482,8 @@ export class Agent {
                 return;
               }
 
-              logger.error('Error during prompt:', { error });
               iterationError = error;
-              if (typeof error === 'string') {
-                task.addLogMessage('error', error, false, promptContext);
-                // @ts-expect-error checking keys in error
-              } else if (APICallError.isInstance(error) || ('message' in error && 'responseBody' in error)) {
-                task.addLogMessage('error', `${error.message}: ${error.responseBody}`, false, promptContext);
-              } else if (error instanceof Error) {
-                task.addLogMessage('error', error.message, false, promptContext);
-              } else {
-                task.addLogMessage('error', JSON.stringify(error), false, promptContext);
-              }
+              deferredStreamError = error;
             },
             onStepEnd: (step) => streamedSteps.push(step),
             experimental_repairToolCall: repairToolCall,
@@ -1461,6 +1508,7 @@ export class Agent {
                   durability.appendText(executionId!, 'text', chunk.text);
                 }
                 if (chunk.text.trim()) {
+                  hasOutput = true;
                   assistantMessage.text();
                   streamingMessageIds.add(responseMessageId);
                   await task.processResponseMessage({
@@ -1472,6 +1520,7 @@ export class Agent {
                   });
                 }
               } else if (chunk.type === 'reasoning-start') {
+                hasOutput = true;
                 streamingMessageIds.add(responseMessageId);
                 if (assistantMessage.hasReasoning) {
                   await task.processResponseMessage({
@@ -1484,6 +1533,7 @@ export class Agent {
                   });
                 }
               } else if (chunk.type === 'reasoning-delta') {
+                hasOutput = true;
                 if (isDurable) {
                   durability.appendText(executionId!, 'reasoning', chunk.text);
                 }
@@ -1498,6 +1548,7 @@ export class Agent {
                   promptContext,
                 });
               } else if (chunk.type === 'tool-input-start') {
+                hasToolCalls = true;
                 if (toolCallStreamingDisabled) {
                   continue;
                 }
@@ -1516,10 +1567,12 @@ export class Agent {
                 }
                 task.finishToolInput(chunk.id);
               } else if (chunk.type === 'tool-call') {
+                hasToolCalls = true;
                 assistantMessage.tool();
                 task.addLogMessage('loading', 'Executing tool...', false, promptContext);
                 streamingMessageIds.add(chunk.toolCallId);
               } else if (chunk.type === 'tool-result') {
+                hasToolCalls = true;
                 assistantMessage.tool();
                 const [serverName, toolName] = extractServerNameToolName(chunk.toolName);
                 const toolPromptContext = extractPromptContextFromToolResult(chunk.output) ?? promptContext;
@@ -1536,18 +1589,9 @@ export class Agent {
             if (isDurable && durability.get(executionId!)?.step?.calls.length) {
               throw streamError;
             }
-            if (isNetworkError(streamError) && retryCount < MAX_RETRIES) {
-              logger.warn(`Network error during streaming, retrying (${retryCount + 1}/${MAX_RETRIES})...`, { error: streamError });
-              iterationError = streamError;
-              this.removeUnfinishedStreamingMessages(task, streamingMessageIds);
-              task.addLogMessage('loading', 'Network error occured. Retrying...');
-            } else if (isNetworkError(streamError)) {
-              const error = streamError as Error;
-              const underlyingMessage = error.cause instanceof Error ? error.cause.message : error.message;
-              throw new Error(`Network error after ${MAX_RETRIES} retries (check your connection): ${underlyingMessage}`, { cause: streamError });
-            } else {
-              throw streamError;
-            }
+
+            thrownStreamError = streamError;
+            iterationError = iterationError ?? streamError;
           }
         }
 
@@ -1555,6 +1599,88 @@ export class Agent {
           throw iterationError;
         }
         if (iterationError) {
+          if (effectiveAbortSignal?.aborted) {
+            throw iterationError;
+          }
+
+          if (stepProcessingError === null) {
+            const stepHasOutput = hasOutput || streamingMessageIds.size > 0 || currentStepMessages.length > 0;
+            const stepHasToolCalls = hasToolCalls || (isDurable && Boolean(durability.get(executionId!)?.step?.calls.length));
+            const extensionResult = await this.extensionManager.dispatchEvent(
+              'onAgentStepFinished',
+              {
+                mode,
+                agentProfile: profile,
+                providerId: provider.id,
+                model: modelName,
+                currentResponseId,
+                iterationCount,
+                retryCount,
+                stepResult: undefined,
+                error: iterationError,
+                hasOutput: stepHasOutput,
+                hasToolCalls: stepHasToolCalls,
+                finishReason: 'error',
+                responseMessages: currentStepMessages,
+              },
+              task.project,
+              task,
+            );
+
+            if (effectiveAbortSignal?.aborted) {
+              throw iterationError;
+            }
+
+            if (extensionResult.continue === true) {
+              const requestedModelId = extensionResult.modelId;
+              const wantsSwitch = typeof requestedModelId === 'string' && requestedModelId !== `${provider.id}/${modelName}`;
+              const canContinue = !wantsSwitch || (await applyModelSwitch(requestedModelId, 'error'));
+              if (effectiveAbortSignal?.aborted) {
+                throw iterationError;
+              }
+              if (canContinue) {
+                logger.warn('Model step failed; continuing as requested by extension', {
+                  error: iterationError,
+                  providerId: provider.id,
+                  model: modelName,
+                  switchedModel: wantsSwitch,
+                });
+                if (streamingMessageIds.size > 0) {
+                  this.removeUnfinishedStreamingMessages(task, streamingMessageIds);
+                }
+                retryCount = 0;
+                consecutiveErrorContinues++;
+                retryWithoutAdvancingStep = consecutiveErrorContinues <= 1;
+                needsCompactionCheck = wantsSwitch;
+                continue;
+              }
+            }
+          }
+
+          if (deferredStreamError !== null) {
+            this.logStepError(task, deferredStreamError, promptContext);
+          }
+
+          if (thrownStreamError !== null) {
+            if (isNetworkError(thrownStreamError) && retryCount < MAX_RETRIES) {
+              logger.warn(`Network error during streaming, retrying (${retryCount + 1}/${MAX_RETRIES})...`, { error: thrownStreamError });
+              this.removeUnfinishedStreamingMessages(task, streamingMessageIds);
+              task.addLogMessage('loading', 'Network error occured. Retrying...');
+              retryCount++;
+              continue;
+            } else if (isNetworkError(thrownStreamError)) {
+              const error = thrownStreamError as Error;
+              const underlyingMessage = error.cause instanceof Error ? error.cause.message : error.message;
+              throw new Error(`Network error after ${MAX_RETRIES} retries (check your connection): ${underlyingMessage}`, { cause: thrownStreamError });
+            } else {
+              throw thrownStreamError;
+            }
+          }
+
+          if (generateTextError !== null) {
+            throw generateTextError;
+          }
+
           logger.error('Error during iteration:', iterationError);
           if (isNetworkError(iterationError) && retryCount < MAX_RETRIES) {
             logger.info(`Network error, retrying (${retryCount + 1}/${MAX_RETRIES})...`);
@@ -1565,7 +1691,7 @@ export class Agent {
             iterationError instanceof APICallError &&
             iterationError.isRetryable &&
             retryCount < MAX_RETRIES &&
-            this.modelManager.isRetryable(resolvedProvider, modelName, iterationError)
+            this.modelManager.isRetryable(provider, modelName, iterationError)
           ) {
             // try again
             retryCount++;
@@ -1573,6 +1699,9 @@ export class Agent {
           } else if (profile.isSubagent) {
             throw iterationError;
           } else {
+            if (profile.isSubagent) {
+              throw iterationError;
+            }
             await task.updateTask({
               state: DefaultTaskState.Interrupted,
             });
@@ -1580,13 +1709,63 @@ export class Agent {
           }
         }
 
-        messages.push(...(currentStepMessages as ModelMessage[]));
-        resultMessages.push(...filteredStepMessages);
+        consecutiveErrorContinues = 0;
+        let stepContinueOverride: boolean | undefined;
+        let requestedModelId: string | undefined;
 
-        // The step's messages were already added to the task context in onStepEnd; finishStep
-        // records them in the durable journal and closes the step (persistDurableMessages skips ids already present).
-        if (isDurable && !effectiveAbortSignal?.aborted) {
-          await durability.finishStep(executionId!, filteredStepMessages, includeInContext ? task.persistDurableMessages.bind(task) : undefined);
+        if (completedStepResult && !effectiveAbortSignal?.aborted) {
+          const stepHasOutput = hasOutput || currentStepMessages.some((message) => message.role === 'assistant');
+          const stepHasToolCalls = hasToolCalls || completedStepResult.toolCalls.length > 0 || completedStepResult.toolResults.length > 0;
+          const extensionResult = await this.extensionManager.dispatchEvent(
+            'onAgentStepFinished',
+            {
+              mode,
+              agentProfile: profile,
+              providerId: provider.id,
+              model: modelName,
+              currentResponseId,
+              iterationCount,
+              retryCount,
+              stepResult: completedStepResult,
+              hasOutput: stepHasOutput,
+              hasToolCalls: stepHasToolCalls,
+              finishReason: finishReason ?? 'other',
+              responseMessages: currentStepMessages,
+            },
+            task.project,
+            task,
+          );
+          currentStepMessages = extensionResult.responseMessages;
+          finishReason = extensionResult.finishReason;
+          stepContinueOverride = extensionResult.continue;
+          requestedModelId = extensionResult.modelId;
+
+          currentResponseId = uuidv4();
+          assistantMessage.reset();
+          streamingMessageIds.clear();
+
+          if (currentStepMessages.length > 0) {
+            // Reset retry count when we get a response
+            retryCount = 0;
+          }
+        }
+
+        // An aborted durable step is still unfinished; cancellation recovery below retains and persists its messages.
+        if (!(isDurable && effectiveAbortSignal?.aborted)) {
+          const newMessages = this.filterResultMessages(currentStepMessages);
+
+          if (isDurable) {
+            // finishStep journals the messages, persists them to the task context and closes the step.
+            await durability.finishStep(executionId!, newMessages, includeInContext ? task.persistDurableMessages.bind(task) : undefined);
+          } else if (includeInContext && newMessages.length > 0) {
+            for (const message of newMessages) {
+              await task.addContextMessage(message);
+            }
+            await task.flushContext();
+          }
+
+          messages.push(...(currentStepMessages as ModelMessage[]));
+          resultMessages.push(...newMessages);
         }
 
         if (effectiveAbortSignal?.aborted) {
@@ -1598,9 +1777,27 @@ export class Agent {
           break;
         }
 
+        const maybeSwitchModelForNextStep = async () => {
+          if (typeof requestedModelId === 'string' && requestedModelId !== `${provider.id}/${modelName}`) {
+            await applyModelSwitch(requestedModelId, 'step');
+          }
+        };
+
+        if (stepContinueOverride === false) {
+          logger.info('Prompt stopped by extension');
+          break;
+        }
+
+        if (stepContinueOverride === true) {
+          retryCount = 0;
+          await maybeSwitchModelForNextStep();
+          continue;
+        }
+
         if ((finishReason === 'other' || !finishReason) && retryCount < MAX_RETRIES) {
           logger.debug(`Finish reason is "${finishReason}". Retrying...`);
           retryCount++;
+          await maybeSwitchModelForNextStep();
           continue;
         }
 
@@ -1609,6 +1806,7 @@ export class Agent {
           if (retryCount < MAX_RETRIES) {
             logger.warn('Finish reason is "stop" but the step produced no usable output. Retrying...');
             retryCount++;
+            await maybeSwitchModelForNextStep();
             continue;
           }
           logger.warn('Finish reason is "stop" but the step produced no usable output. Max retries reached, stopping.');
@@ -1628,6 +1826,7 @@ export class Agent {
         if (finishReason === 'stop' && lastMessage?.role === 'tool' && retryCount < MAX_RETRIES) {
           logger.debug('Finish reason is "stop" but last message is a tool call. Retrying...');
           retryCount++;
+          await maybeSwitchModelForNextStep();
           continue;
         }
 
@@ -1636,6 +1835,7 @@ export class Agent {
         if (lastMessage?.role === 'user') {
           // if response messages have been modified by other means (e.g. hooks), we need to continue when the last message is a user message
           logger.debug('Last message is a user message. Continuing...');
+          await maybeSwitchModelForNextStep();
           continue;
         }
 
@@ -1652,6 +1852,8 @@ export class Agent {
           logger.info(`Prompt finished. Reason: ${finishReason}`);
           break;
         }
+
+        await maybeSwitchModelForNextStep();
       }
 
       const extensionResult = await this.extensionManager.dispatchEvent(
@@ -1704,10 +1906,20 @@ export class Agent {
       if (profile.isSubagent) {
         throw error;
       }
-
-      await task.updateTask({
-        state: DefaultTaskState.Interrupted,
-      });
+      // An empty step opened before the model call has no work to resume after a terminal failure.
+      const unfinishedStep = isDurable ? durability.get(executionId!)?.step : undefined;
+      const resumable =
+        isDurable &&
+        (durability.isSuspended(executionId!) ||
+          Boolean(unfinishedStep && (unfinishedStep.assistantCaptured || unfinishedStep.assistant.content.length > 0 || unfinishedStep.calls.length > 0)));
+      if (isDurable && !resumable) {
+        durability.clear(executionId!);
+      }
+      if (!resumable) {
+        await task.updateTask({
+          state: DefaultTaskState.Interrupted,
+        });
+      }
     } finally {
       // Clean up abort controller only if we created it
       if (controllerId) {
@@ -1720,6 +1932,157 @@ export class Agent {
     }
 
     return resultMessages;
+  }
+
+  private async createAgentModel(
+    task: Task,
+    provider: ProviderProfile,
+    modelName: string,
+    settings: SettingsData,
+    toolSet: ToolSet,
+    systemPrompt: string | undefined,
+    approvalManager: ApprovalManager,
+    providerMetadata?: unknown,
+  ): Promise<LanguageModel> {
+    logger.debug('Creating LLM model', {
+      providerId: provider.id,
+      providerName: provider.provider.name,
+      modelName,
+    });
+
+    const model = await this.modelManager.createLlm(
+      provider,
+      modelName,
+      settings,
+      task.getProjectDir(),
+      toolSet,
+      systemPrompt,
+      providerMetadata,
+      task.task.id,
+      approvalManager.createProviderToolApprovalHandler(toolSet),
+    );
+    logger.debug('LLM model created successfully', {
+      model: typeof model !== 'string' ? model.modelId : model,
+    });
+
+    return model;
+  }
+
+  private async switchModelRuntime({
+    modelId,
+    profile,
+    provider,
+    modelName,
+    task,
+    mode,
+    settings,
+    systemPrompt,
+    contextMessages,
+    resultMessages,
+    messages,
+    approvalManager,
+    abortSignal,
+    promptContext,
+  }: {
+    modelId: string;
+    profile: AgentProfile;
+    provider: ProviderProfile;
+    modelName: string;
+    task: Task;
+    mode: Mode;
+    settings: SettingsData;
+    systemPrompt: string | undefined;
+    contextMessages: ContextMessage[];
+    resultMessages: ContextMessage[];
+    messages: ModelMessage[];
+    approvalManager: ApprovalManager;
+    abortSignal?: AbortSignal;
+    promptContext?: PromptContext;
+  }): Promise<{
+    profile: AgentProfile;
+    provider: ProviderProfile;
+    modelName: string;
+    toolSet: ToolSet;
+    model: LanguageModel;
+    messages: ModelMessage[];
+  } | null> {
+    const [providerId, replacementName] = extractProviderModel(modelId);
+    if (!replacementName || (providerId === provider.id && replacementName === modelName)) {
+      return null;
+    }
+
+    const replacementProvider = this.modelManager.getProviders().find((candidate) => candidate.id === providerId && !candidate.disabled);
+    if (!replacementProvider || !this.modelManager.getModelSettings(providerId, replacementName)) {
+      logger.warn('Cannot switch agent model: target provider or model is unavailable', {
+        providerId,
+        modelName: replacementName,
+      });
+      return null;
+    }
+
+    const replacementProfile: AgentProfile = {
+      ...profile,
+      provider: providerId,
+      model: replacementName,
+    };
+
+    try {
+      const replacementTools = await this.getAvailableTools(
+        task,
+        mode,
+        replacementProfile,
+        replacementProvider,
+        replacementName,
+        contextMessages,
+        resultMessages,
+        abortSignal,
+        promptContext,
+        approvalManager,
+      );
+      if (abortSignal?.aborted) {
+        return null;
+      }
+
+      const replacementModel = await this.createAgentModel(
+        task,
+        replacementProvider,
+        replacementName,
+        settings,
+        replacementTools,
+        systemPrompt,
+        approvalManager,
+      );
+      if (abortSignal?.aborted) {
+        return null;
+      }
+
+      const replacementMessages = this.modelManager.normalizeMessages(replacementProvider, replacementName, messages);
+      return {
+        profile: replacementProfile,
+        provider: replacementProvider,
+        modelName: replacementName,
+        toolSet: replacementTools,
+        model: replacementModel,
+        messages: replacementMessages,
+      };
+    } catch (error) {
+      logger.warn('Could not initialize the replacement agent model', { error, providerId, modelName: replacementName });
+      return null;
+    }
+  }
+
+  private logStepError(task: Task, error: unknown, promptContext?: PromptContext): void {
+    logger.error('Error during prompt:', { error });
+    if (typeof error === 'string') {
+      task.addLogMessage('error', error, false, promptContext);
+    } else if (APICallError.isInstance(error) || (typeof error === 'object' && error !== null && 'message' in error && 'responseBody' in error)) {
+      const apiError = error as { message: string; responseBody?: unknown };
+      task.addLogMessage('error', `${apiError.message}: ${apiError.responseBody}`, false, promptContext);
+    } else if (error instanceof Error) {
+      task.addLogMessage('error', error.message, false, promptContext);
+    } else {
+      task.addLogMessage('error', JSON.stringify(error), false, promptContext);
+    }
   }
 
   private stepShouldContinue(stepMessages: ContextMessage[]): boolean {
@@ -1985,7 +2348,8 @@ export class Agent {
     if (profile.includeContextFiles) {
       // Mappings first, then ordinary context files, all with inlined content.
       const contextFilesMessages = await this.getContextFilesAsToolCallMessages(task, profile, [...repositoryMappingFiles, ...channelContextFiles]);
-      messages.push(...(contextMessages as ModelMessage[]));
+      // Add message history before context files
+      messages.push(...(contextMessages.filter((message) => message.role !== 'log') as ModelMessage[]));
       messages.push(...contextFilesMessages);
     } else {
       // Mappings are always injected with content, even when ordinary context
@@ -1996,7 +2360,8 @@ export class Agent {
       }
       const workingFilesMessages = await this.getWorkingFilesMessages(task, channelContextFiles);
       messages.push(...workingFilesMessages);
-      messages.push(...(contextMessages as ModelMessage[]));
+      // Add message history after working files
+      messages.push(...(contextMessages.filter((message) => message.role !== 'log') as ModelMessage[]));
     }
 
     return targetModelId ? sanitizeMessagesForModel(messages, targetModelId) : messages;
@@ -2017,6 +2382,102 @@ export class Agent {
       messages.push(...(await this.getContextFilesAsToolCallMessages(task, profile, addedFiles)));
     }
     return messages;
+  }
+
+  async generateTextFromContext(task: Task, prompt: string, options?: ContextGenerationOptions): Promise<ContextGenerationResult<string>> {
+    const result = await this.generateFromContext(task, prompt, undefined, options);
+    return { output: result.text, usage: result.usage, providerMetadata: result.providerMetadata, finishReason: result.finishReason };
+  }
+
+  async generateObjectFromContext<T>(
+    task: Task,
+    prompt: string,
+    schema: z.ZodType<T>,
+    options?: ContextGenerationOptions,
+  ): Promise<ContextGenerationResult<T>> {
+    const result = await this.generateFromContext(task, prompt, schema, options);
+    return { output: result.output as T, usage: result.usage, providerMetadata: result.providerMetadata, finishReason: result.finishReason };
+  }
+
+  private async generateFromContext<T>(task: Task, prompt: string, schema?: z.ZodType<T>, options: ContextGenerationOptions = {}) {
+    const profile = await task.getTaskAgentProfile();
+    if (!profile) {
+      throw new Error('No agent profile selected for this task');
+    }
+    const provider = this.modelManager.getProviders().find((entry) => entry.id === profile.provider);
+    if (!provider) {
+      throw new Error(`Provider ${profile.provider} not found`);
+    }
+    options.abortSignal?.throwIfAborted();
+    const settings = this.store.getSettings();
+    const contextMessages = cloneDeep(await task.getContextMessages());
+    const contextFiles = cloneDeep(await task.getContextFiles());
+    const systemPrompt = await this.promptsManager.getSystemPrompt(settings, task, profile);
+    const messages = await this.prepareMessages(task, profile, contextMessages, contextFiles);
+    const firstUserMessage = contextMessages.find((message) => message.role === 'user');
+    const userIndex = firstUserMessage ? messages.findIndex((message) => isInitialUserRequest(message, firstUserMessage)) : messages.length;
+    messages.push({ role: 'user', content: prompt });
+    const toolSet = await this.getAvailableTools(
+      task,
+      task.task.currentMode || this.store.getProjectSettings(task.project.baseDir).currentMode || 'agent',
+      profile,
+      provider,
+      profile.model,
+      contextMessages,
+      [],
+      options.abortSignal,
+    );
+    const tools: ToolSet = Object.fromEntries(Object.entries(toolSet).map(([name, tool]) => [name, { ...tool, execute: undefined }]));
+    const model = await this.modelManager.createLlm(
+      provider,
+      profile.model,
+      settings,
+      task.getProjectDir(),
+      tools,
+      systemPrompt,
+      undefined,
+      uuidv4(),
+      async () => [false, 'Tools cannot execute during context generation'],
+    );
+    const modelSettings = this.modelManager.getModelSettings(provider.id, profile.model);
+    const preparedMessages = await prepareMessagesForModel(
+      sanitizeMessagesForModel(messages, buildProviderModelId(provider.id, profile.model)),
+      this.modelManager.getCacheControl(provider, profile.model),
+      task,
+      profile,
+      this.agentProfileManager.getProjectProfiles(task.project),
+      userIndex,
+      this.extensionManager,
+      this.getAttachmentFilterOptions(provider.id, profile.model, true),
+    );
+    const result = await generateOnce(
+      {
+        ...this.modelManager.getProviderParameters(provider, profile.model),
+        model: wrapLanguageModel({ model: model as LanguageModelV4, middleware: extractReasoningMiddleware({ tagName: 'think' }) }),
+        instructions: systemPrompt,
+        messages: preparedMessages,
+        tools,
+        toolChoice: 'none',
+        output: schema ? Output.object({ schema }) : undefined,
+        providerOptions: this.modelManager.getProviderOptions(provider, profile.model),
+        temperature: profile.temperature ?? modelSettings?.temperature,
+        maxOutputTokens: options.maxOutputTokens ?? profile.maxTokens ?? modelSettings?.maxOutputTokens,
+        maxRetries: MAX_RETRIES,
+        abortSignal: options.abortSignal,
+        telemetry: this.getTelemetrySettings(),
+      },
+      this.modelManager.isStreamingRequired(provider, profile.model),
+    );
+    if (result.toolCalls.length > 0) {
+      throw new Error('Context generation returned a tool call despite toolChoice none');
+    }
+    return {
+      text: result.text,
+      output: schema ? result.output : undefined,
+      usage: result.usage,
+      providerMetadata: result.providerMetadata,
+      finishReason: result.finishReason,
+    };
   }
 
   async generateText(
@@ -2066,15 +2527,27 @@ export class Agent {
     const outboundGenMessages = sanitizeMessagesForModel(messages as ModelMessage[], buildProviderModelId(provider.id, modelName));
 
     try {
-      const result = await generateText({
-        model,
-        instructions: systemPrompt,
-        messages: await prepareMessagesForModel(outboundGenMessages, cacheControl),
-        abortSignal: effectiveAbortSignal,
-        providerOptions,
-        ...providerParameters,
-        telemetry: this.getTelemetrySettings(),
-      });
+      const result = await generateOnce(
+        {
+          model,
+          instructions: systemPrompt,
+          messages: await prepareMessagesForModel(
+            outboundGenMessages,
+            cacheControl,
+            null,
+            null,
+            [],
+            -1,
+            this.extensionManager,
+            this.getAttachmentFilterOptions(provider.id, modelName, true),
+          ),
+          abortSignal: effectiveAbortSignal,
+          providerOptions,
+          ...providerParameters,
+          telemetry: this.getTelemetrySettings(),
+        },
+        this.modelManager.isStreamingRequired(provider, modelName),
+      );
 
       return result.text;
     } catch (error) {
@@ -2140,16 +2613,28 @@ export class Agent {
     const outboundObjMessages = sanitizeMessagesForModel(messages as ModelMessage[], buildProviderModelId(provider.id, modelName));
 
     try {
-      const result = await generateText({
-        model,
-        output: Output.object({ schema }),
-        instructions: systemPrompt,
-        messages: await prepareMessagesForModel(outboundObjMessages, cacheControl),
-        abortSignal: effectiveAbortSignal,
-        providerOptions,
-        ...providerParameters,
-        telemetry: this.getTelemetrySettings(),
-      });
+      const result = await generateOnce(
+        {
+          model,
+          output: Output.object({ schema }),
+          instructions: systemPrompt,
+          messages: await prepareMessagesForModel(
+            outboundObjMessages,
+            cacheControl,
+            null,
+            null,
+            [],
+            -1,
+            this.extensionManager,
+            this.getAttachmentFilterOptions(provider.id, modelName, true),
+          ),
+          abortSignal: effectiveAbortSignal,
+          providerOptions,
+          ...providerParameters,
+          telemetry: this.getTelemetrySettings(),
+        },
+        this.modelManager.isStreamingRequired(provider, modelName),
+      );
 
       return result.output as T;
     } catch (error) {
@@ -2165,6 +2650,15 @@ export class Agent {
         this.abortControllers.delete(controllerId);
       }
     }
+  }
+
+  private getAttachmentFilterOptions(providerId: string, modelName: string, allowWarnings: boolean): PreparedMessagesOptions {
+    return {
+      providerId,
+      modelName,
+      allowWarnings,
+      resolveModalities: (resolvedProviderId: string, resolvedModelName: string) => this.modelManager.getModelModalities(resolvedProviderId, resolvedModelName),
+    };
   }
 
   async estimateTokens(task: Task, profile: AgentProfile): Promise<number> {
@@ -2207,6 +2701,8 @@ export class Agent {
         profile,
         this.agentProfileManager.getProjectProfiles(task.project),
         userRequestMessageIndex,
+        undefined,
+        this.getAttachmentFilterOptions(provider.id, profile.model, false),
       );
 
       // Format tools for the prompt
@@ -2328,6 +2824,7 @@ export class Agent {
     model: string,
     promptContext?: PromptContext,
     abortSignal?: AbortSignal,
+    persistProviderMetadata = true,
   ): Promise<ContextMessage[]> {
     logger.info(`Step finished. Reason: ${finishReason} (${rawFinishReason})`, {
       currentResponseId,
@@ -2347,7 +2844,7 @@ export class Agent {
     const messages: ContextMessage[] = [];
     const usageReport: UsageReportData = this.modelManager.getUsageReport(task, provider, model, usage, providerMetadata);
 
-    if (providerMetadata) {
+    if (providerMetadata && persistProviderMetadata) {
       // per-step metadata must not bump updatedAt, otherwise running tasks keep re-sorting in the task list
       await task.updateTask(
         {
@@ -2487,7 +2984,7 @@ export class Agent {
     promptContext?: PromptContext,
     abortSignal?: AbortSignal,
   ) {
-    const taskSettings = this.store.getSettings().taskSettings;
+    const { taskSettings, language } = this.store.getSettings();
     const thresholdConfig = {
       percentage: profile.autoCompactThresholdPercentage ?? taskSettings.contextCompactingThreshold.percentage,
       tokens: profile.autoCompactThresholdTokens ?? taskSettings.contextCompactingThreshold.tokens,
@@ -2536,8 +3033,7 @@ export class Agent {
     // messages so the threshold reflects the real next-prompt size.
     const lastReportIndex = resultMessages.indexOf(lastUsageReportMessage);
     if (lastReportIndex >= 0 && lastReportIndex < resultMessages.length - 1) {
-      const trailingMessages = convertImageToolResults(resultMessages.slice(lastReportIndex + 1) as ModelMessage[]);
-      const trailingTokens = estimateMessageTokens(trailingMessages);
+      const trailingTokens = estimateContextMessageTokens(resultMessages.slice(lastReportIndex + 1));
       totalTokens += trailingTokens;
       logger.debug('Added trailing (post-usage-report) tokens to context total', { trailingTokens, totalTokens });
     }
@@ -2589,13 +3085,19 @@ export class Agent {
         `Token usage ${totalTokens} exceeds effective threshold of ${effectiveThreshold} (${thresholdDescription}). Compacting conversation with type: ${contextCompactionType}.`,
       );
 
+      const tokenTarget = {
+        tokensBefore: totalTokens,
+        threshold: effectiveThreshold,
+        targetTokens: Math.floor(effectiveThreshold * SMART_COMPACTION_TARGET_RATIO),
+      };
       if (profile.isSubagent) {
         const allMessages = [...contextMessages, ...resultMessages];
 
         if (contextCompactionType === ContextCompactionType.Smart) {
           const oldResultIds = getSubagentOldResultIds(resultMessages, userRequestMessage.id);
 
-          const compactedMessages = await smartCompactMessages(allMessages, 10, CompactionLevel.One);
+          const result = await smartCompactToTokenTarget(allMessages, CompactionLevel.One, tokenTarget);
+          const compactedMessages = result.messages;
 
           contextMessages.length = 0;
           messages.length = 0;
@@ -2606,7 +3108,7 @@ export class Agent {
 
           task.sendTaskMessageRemoved(oldResultIds);
           task.reloadGroupMessages(getReloadableMessages(compactedMessages));
-          task.addLogMessage('info', 'Subagent conversation smart-compacted.', false, promptContext);
+          task.addLogMessage('info', formatSmartCompactionResult(language, tokenTarget, result), false, promptContext, undefined, true);
         } else {
           const oldResultIds = getSubagentOldResultIds(resultMessages, userRequestMessage.id);
 
@@ -2633,7 +3135,7 @@ export class Agent {
 
           task.sendTaskMessageRemoved(oldResultIds);
           task.reloadGroupMessages(getReloadableMessages(finalMessages));
-          task.addLogMessage('info', 'Subagent conversation compacted.', false, promptContext);
+          task.addLogMessage('info', 'Subagent conversation compacted.', false, promptContext, undefined, true);
         }
       } else if (contextCompactionType === ContextCompactionType.Compact) {
         await task.compactConversation(
@@ -2665,12 +3167,7 @@ export class Agent {
         });
         messages.push(...(resultMessages as ModelMessage[]));
       } else if (contextCompactionType === ContextCompactionType.Smart) {
-        const compactedMessages = await task.smartCompactConversation(
-          [...contextMessages, ...resultMessages],
-          'Previous conversation has been compacted.',
-          undefined,
-          promptContext?.id,
-        );
+        const compactedMessages = await task.smartCompactConversation([...contextMessages, ...resultMessages], undefined, { tokenTarget }, promptContext?.id);
 
         contextMessages.length = 0;
         messages.length = 0;

@@ -132,7 +132,8 @@
     <ProjectWorkingDirectory>{{taskDir}}</ProjectWorkingDirectory>
     {{#if projectGitRootDirectory}}<ProjectGitRootDirectory>{{projectGitRootDirectory}}</ProjectGitRootDirectory>{{/if}}
     <TaskId>{{taskId}}</TaskId>
-    {{#if parentTaskId}}<ParentTaskId>{{parentTaskId}}</ParentTaskId>{{/if}}
+    {{#if taskParentId}}<ParentTaskId>{{taskParentId}}</ParentTaskId>{{else if parentTaskId}}<ParentTaskId>{{parentTaskId}}</ParentTaskId>{{/if}}
+    <TaskDataDir>{{taskDataDir}}</TaskDataDir>
   </SystemInformation>
 
   {{#if preCompactionHistoryFiles}}

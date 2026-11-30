@@ -42,9 +42,8 @@ export const McpServersProvider = ({ children }: McpServersProviderProps) => {
       setProjectServers(result.projectServers);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load MCP servers');
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   }, [api]);
 
   // Re-reads the server list without touching `loading` or `error`. Unchanged data keeps the

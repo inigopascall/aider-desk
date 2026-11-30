@@ -151,11 +151,14 @@ export const useTaskResponseHandlers = (baseDir: string, taskId: string) => {
           }
         });
       } else if (processingMessage && processingMessage.id === messageId) {
-        processingMessage.usageReport = usageReport;
-        processingMessage.promptContext = promptContext;
-        processingMessage.content = content || processingMessage.content;
-        processingMessage.reasoning = reasoning || processingMessage.reasoning;
-        setMessages(taskId, (prevMessages) => prevMessages.map((message) => (message.id === messageId ? processingMessage : message)));
+        const completedMessage: ResponseMessage = {
+          ...processingMessage,
+          content: content || processingMessage.content,
+          reasoning: reasoning || processingMessage.reasoning,
+          usageReport,
+          promptContext,
+        };
+        setMessages(taskId, (prevMessages) => prevMessages.map((message) => (message.id === messageId ? completedMessage : message)));
       } else {
         setMessages(taskId, (prevMessages) => prevMessages.filter((message) => message.type !== 'loading'));
       }

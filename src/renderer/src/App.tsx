@@ -33,6 +33,7 @@ import { usePaletteCommands } from '@/hooks/usePaletteCommands';
 import { GlobalSearch } from '@/components/task-navigation/GlobalSearch';
 import { QuickSwitcher } from '@/components/task-navigation/QuickSwitcher';
 import { useTaskNavigationHotkeys } from '@/components/task-navigation/hooks';
+import { finishStartup } from '@/utils/startup';
 
 const Onboarding = lazy(() => import('@/pages/Onboarding').then((module) => ({ default: module.Onboarding })));
 
@@ -213,6 +214,12 @@ const App = () => {
       .catch(() => setBootstrap(null))
       .finally(() => setBootstrapLoaded(true));
   }, []);
+
+  useEffect(() => {
+    if (bootstrapLoaded) {
+      finishStartup();
+    }
+  }, [bootstrapLoaded]);
 
   if (!bootstrapLoaded) {
     return null;

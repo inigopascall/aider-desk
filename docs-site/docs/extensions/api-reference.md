@@ -189,6 +189,7 @@ interface TaskContext {
   // Context Messages
   getContextMessages(): Promise<ContextMessage[]>;
   addContextMessage(message: ContextMessage, updateContextInfo?: boolean): Promise<void>;
+  activateSkill(skillName: string): Promise<[ContextAssistantMessage, ContextToolMessage] | null>;
   removeMessage(messageId: string): Promise<void>;
   removeLastMessage(): Promise<void>;
   removeMessagesUpTo(messageId: string): Promise<void>;
@@ -206,10 +207,13 @@ interface TaskContext {
   runCommand(command: string): Promise<void>;
   interruptResponse(): Promise<void>;
   generateText(modelId: string, systemPrompt: string, prompt: string): Promise<string | undefined>;
+  generateObject<T>(modelId: string, systemPrompt: string, prompt: string, schema: z.ZodType<T>): Promise<T | undefined>;
+  generateTextFromContext(prompt: string, options?: ContextGenerationOptions): Promise<ContextGenerationResult<string>>;
+  generateObjectFromContext<T>(prompt: string, schema: z.ZodType<T>, options?: ContextGenerationOptions): Promise<ContextGenerationResult<T>>;
 
   // User Interaction
   askQuestion(text: string, options?: QuestionOptions): Promise<string>;
-  addLogMessage(level: 'info' | 'error' | 'warning', message?: string): void;
+  addLogMessage(level: 'info' | 'error' | 'warning', message?: string, persistent?: boolean): void;
   addLoadingMessage(message?: string, finished?: boolean): void;
 
   // Todos
@@ -223,6 +227,7 @@ interface TaskContext {
   // Task Management
   updateTask(updates: Partial<TaskData>): Promise<TaskData>;
   getTaskDir(): string;
+  getTaskDataDir(): string;
   getTaskAgentProfile(): Promise<AgentProfile | null>;
   isInitialized(): boolean;
 
@@ -255,6 +260,41 @@ interface TaskContext {
   resumeTask(): Promise<void>;
 }
 ```
+
+### Skill activation for extension-owned agent loops
+
+`activateSkill(skillName)` uses core validation and content loading to activate a user-invocable skill. It persists the assistant tool-call and matching tool-result messages, updates the task UI/context info, and returns that message pair. It returns `null` if the skill is already active in the current user-message window. Validation or content-loading failures reject the promise. Do not persist the returned messages again.
+
+Manual `/skill:<name> [prompt]` commands reach `onAgentStarted` with the prefix stripped from `event.prompt` and the requested name in `event.skillsToActivate`. A skill-only command receives an execution prompt. Activation has not yet occurred: the normal core loop persists the user message and then activates requested skills **after** this hook.
+
+If your extension runs its own agent inside `onAgentStarted` and returns `blocked: true`, it bypasses those core steps. Persist the user context message with `addContextMessage()` first, then await `activateSkill()` for each requested name before sending to the external agent. Forward the returned tool-result content to that agent (for example, as skill blocks prepended to its prompt), while keeping the persisted user message plain. If activation returns `null`, reuse the existing activation content when needed; do not assume every requested skill will produce new messages. Searching only `event.contextMessages` cannot find newly requested activations.
+
+Extensions that leave execution to the normal core loop should let it handle activation; they may return an updated `skillsToActivate` list, including an empty list to clear requests. This API requires an updated AiderDesk main process; extension hot reload alone cannot add it to an older host.
+
+### Read-only context generation
+
+`generateTextFromContext` and `generateObjectFromContext` make one model call using the task's selected agent profile, normal system prompt, current context messages/files, tool schemas, and message preparation/cache-control pipeline. They append the supplied prompt to a local copy and return `{ output, usage, providerMetadata, finishReason }` without saving the prompt or response to task context or emitting a main-agent response.
+
+```typescript
+const result = await taskContext.generateObjectFromContext(
+  'Review the existing evidence. Has the objective been met? Do not use tools.',
+  z.object({ complete: z.boolean(), reason: z.string() }),
+  { abortSignal: controller.signal, maxOutputTokens: 2048 },
+);
+context.log(JSON.stringify(result.usage));
+```
+
+`ContextGenerationOptions` accepts an optional `abortSignal` and `maxOutputTokens`. Calls use independent cancellation: `interruptResponse()` does not cancel them. Errors, cancellation, and invalid structured output reject the promise. Extensions should abort their outstanding calls on unload.
+
+Tool definitions remain in the request with `toolChoice: 'none'`, but local execute handlers are removed and provider-native tool approval is denied. A returned tool call is rejected rather than executed. Provider sessions use a fresh ID and do not resume the main agent's native session.
+
+These helpers rebuild **current task context**, not an exact snapshot of a previous request: transient `onAgentStarted`/`onAgentStepStarted` overrides are not replayed, while message transformation/optimization/cache-control hooks still run. Keep the task idle when comparing repeated requests. Preparation hooks should not mutate task state during side generation.
+
+Usage includes `inputTokens`, `outputTokens`, `totalTokens`, `inputTokenDetails` (`noCacheTokens`, `cacheReadTokens`, `cacheWriteTokens`), `outputTokenDetails` (`textTokens`, `reasoningTokens`), and optional provider `raw` usage. Missing counts remain `undefined`, not zero. These calls are billable; usage is returned to the caller rather than added to the main agent's cost totals.
+
+Preserving the request prefix makes provider caching possible, not guaranteed. Structured-output schemas, provider routing, minimum token thresholds, and cache expiry may affect reuse. Some adapters implement structured output through a synthetic output tool; check provider behavior and measured cache-read tokens rather than assuming request equivalence. The tools-plus-`none` serialization is covered for OpenAI Chat/Responses and Anthropic.
+
+These calls use non-streaming generation unless the model requires streaming, in which case the stream is collected silently. New APIs require an updated main process; reloading an extension alone cannot update an older core.
 
 ## ProjectContext
 
@@ -439,7 +479,7 @@ const myComponent: UIComponentDefinition = {
 
 ## UIComponentPlacement
 
-Available placement locations for UI components (28 total).
+Available placement locations for UI components (29 total).
 
 ```typescript
 type UIComponentPlacement =
@@ -478,6 +518,9 @@ type UIComponentPlacement =
   | 'tasks-sidebar-actions-right'       // Right side of tasks sidebar action area
   | 'tasks-sidebar-bottom'              // Bottom of tasks sidebar
   | 'task-sidebar-item-badges'          // Badges within each task sidebar item (per-task)
+
+  // Workspace
+  | 'workspace-section'           // Collapsible section in the workspace sidebar (reorderable and hideable via section edit mode)
 
   // Header
   | 'header-left'                 // Left side of main header
@@ -580,7 +623,7 @@ interface UIComponents {
   Slider: UIComponent;                 // Range slider
   DatePicker: UIComponent;             // Date picker
   Chip: UIComponent;                   // Tag/chip component
-  ModelSelector: UIComponent;          // AiderDesk model selector
+  ModelSelector: UIComponent;          // Accepts ModelSelectorProps (see creating-extensions)
   Tooltip: UIComponent;                // Tooltip wrapper
   LoadingOverlay: UIComponent;         // Loading spinner with message
   ConfirmDialog: UIComponent;          // Confirmation dialog modal
@@ -674,6 +717,22 @@ interface ExtensionProviderStrategy {
 | `createVoiceSession(profile, settings)` | No | Create a voice session for real-time audio conversation. |
 | `isRetryable(error)` | No | Determine if a given error is retryable. |
 
+### Streaming requirements
+
+Models returned by `loadModels` can declare `requireStreaming: true` when their endpoint rejects non-streaming requests, or `disableStreaming: true` when streaming is unsupported:
+
+```typescript
+const model: Model = {
+  id: 'streaming-only-model',
+  providerId: profile.id,
+  requireStreaming: true,
+};
+```
+
+Both flags are also available in provider settings and model overrides in Model Library. Resolution follows model-declared defaults, then provider settings, then model `providerOverrides` (highest priority). Enabling either flag clears the opposite inherited flag. Explicit `false` overrides that flag without enabling the opposite behavior. If both flags are `true` at the same level in imported configuration, `requireStreaming` wins.
+
+The main agent streams normally unless streaming is disabled. One-shot generation (`generateText`, `generateObject`, `generateTextFromContext`, and `generateObjectFromContext`) uses non-streaming calls unless streaming is required. For required streaming, the host consumes the stream silently and returns the final output and, for context generation, usage and provider metadata. It does not publish partial responses to the task.
+
 ### ProviderToolApprovalHandler
 
 The optional final `createLlm` argument lets an external-agent provider check native-tool execution against the current run's AiderDesk approval policy:
@@ -721,7 +780,7 @@ Providers that wrap another coding agent have additional responsibilities:
 - **Parent/subagent isolation:** the `sessionId` argument currently carries the AiderDesk task ID; subagents may share it with their parent. Scope native sessions and resource ownership per conversation/run rather than treating that ID as a unique native session.
 - **Host compatibility:** when the extension depends on a new core callback or streaming fix, test with the matching AiderDesk core. Hot-reloading the extension or refreshing the renderer does not update an older main process; update/build and restart the application.
 
-See [OpenCode Free](https://github.com/hotovo/aider-desk/tree/main/packages/extensions/extensions/opencode-free/) for a native-tool/MCP adapter and [Cursor SDK](https://github.com/hotovo/aider-desk/tree/main/packages/extensions/extensions/cursor-sdk/) for extension-owned agent/message orchestration.
+See [OpenCode Free](https://github.com/magiksoft/aider-desk/tree/main/packages/extensions/extensions/opencode-free/) for a native-tool/MCP adapter and [Cursor SDK](https://github.com/magiksoft/aider-desk/tree/main/packages/extensions/extensions/cursor-sdk/) for extension-owned agent/message orchestration.
 
 ### Example
 

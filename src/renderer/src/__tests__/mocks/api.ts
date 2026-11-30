@@ -1,5 +1,6 @@
 import { type MockedObject, vi } from 'vitest';
 import { ApplicationAPI } from '@common/api';
+import { BUILT_IN_TASK_STATE_DEFINITIONS } from '@common/task-states';
 import {
   ProjectData,
   ProjectSettings,
@@ -23,6 +24,7 @@ import {
   BranchInfo,
   GitSyncCommits,
   WorkflowLogsStateData,
+  GitCheckoutResult,
   TaskGitStatus,
   AgentProfile,
   MemoryEntry,
@@ -59,6 +61,7 @@ const EMPTY_SEARCH_INDEX_STATUS: SearchIndexStatus = {
  */
 export const createMockApi = (overrides: Partial<ApplicationAPI> = {}): MockedObject<ApplicationAPI> => {
   const defaultMock: ApplicationAPI = {
+    readImage: vi.fn().mockRejectedValue(new Error('Image not found')),
     // Process operations
     getRendererProcessMemoryInfo: vi.fn(() => Promise.resolve(null)),
 
@@ -96,6 +99,7 @@ export const createMockApi = (overrides: Partial<ApplicationAPI> = {}): MockedOb
 
     // Dialog operations
     isOpenDialogSupported: vi.fn((): boolean => true),
+    isGetPathForFileSupported: vi.fn((): boolean => true),
     showOpenDialog: vi.fn((): Promise<OpenDialogResult> => Promise.resolve({ canceled: false, filePaths: [] })),
     getPathForFile: vi.fn((): string => '/mock/path'),
 
@@ -184,6 +188,7 @@ export const createMockApi = (overrides: Partial<ApplicationAPI> = {}): MockedOb
     deleteTask: vi.fn((): Promise<boolean> => Promise.resolve(true)),
     duplicateTask: vi.fn((): Promise<TaskData> => Promise.resolve({ id: 'mock-duplicate-task-id' } as TaskData)),
     forkTask: vi.fn((): Promise<TaskData> => Promise.resolve({ id: 'mock-fork-task-id' } as TaskData)),
+    forkTaskFromCheckpoint: vi.fn((): Promise<TaskData> => Promise.resolve({ id: 'mock-checkpoint-fork-id' } as TaskData)),
     getTasks: vi.fn((): Promise<TaskData[]> => Promise.resolve([])),
     loadTask: vi.fn((): Promise<TaskStateData> => Promise.resolve({} as TaskStateData)),
     loadWorkflowLogs: vi.fn((): Promise<WorkflowLogsStateData> => Promise.resolve({ hasWorkflowHistory: false, logs: [] })),
@@ -325,7 +330,7 @@ export const createMockApi = (overrides: Partial<ApplicationAPI> = {}): MockedOb
     initializeGitRepository: vi.fn((): Promise<void> => Promise.resolve()),
     getSyncCommits: vi.fn((): Promise<GitSyncCommits> => Promise.resolve({ outgoing: { count: 0, commits: [] }, incoming: { count: 0, commits: [] } })),
     createGitBranch: vi.fn((): Promise<void> => Promise.resolve()),
-    checkoutGitBranch: vi.fn((): Promise<void> => Promise.resolve()),
+    checkoutGitBranch: vi.fn((): Promise<GitCheckoutResult> => Promise.resolve({})),
     deleteGitBranch: vi.fn((): Promise<void> => Promise.resolve()),
     mergeIntoCurrentBranch: vi.fn((): Promise<{ conflictedFiles?: string[] }> => Promise.resolve({})),
     rebaseOntoBranch: vi.fn((): Promise<{ conflictedFiles?: string[] }> => Promise.resolve({})),
@@ -373,6 +378,7 @@ export const createMockApi = (overrides: Partial<ApplicationAPI> = {}): MockedOb
     getExtensionConfigComponent: vi.fn((): Promise<ExtensionConfigComponent | null> => Promise.resolve(null)),
     getExtensionConfig: vi.fn((): Promise<unknown> => Promise.resolve({})),
     saveExtensionConfig: vi.fn((): Promise<unknown> => Promise.resolve({})),
+    getTaskStateDefinitions: vi.fn(() => Promise.resolve(BUILT_IN_TASK_STATE_DEFINITIONS)),
     onExtensionUIRefresh: vi.fn(() => vi.fn()),
 
     // Memory operations

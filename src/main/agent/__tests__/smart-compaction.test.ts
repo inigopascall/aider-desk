@@ -15,6 +15,7 @@ import {
   removeVerboseToolCalls,
   removeReasoningFromAssistant,
 } from '../smart-compaction';
+import { estimateContextMessageTokens, formatSmartCompactionResult, smartCompactToTokenTarget } from '../compaction';
 
 import type { ContextMessage, ContextAssistantMessage, ContextToolMessage, ToolResultPart } from '@common/types/context';
 
@@ -631,20 +632,22 @@ describe('removeErroredTools', () => {
 });
 
 describe('collapseFileEdits', () => {
-  it('collapses multiple edits to the same file into a synthetic message', () => {
+  const getCompactionNotes = (msgs: ContextMessage[]) =>
+    msgs.filter((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('<compacted-edits>'));
+
+  it('collapses multiple edits to the same file into a user compaction note', () => {
     resetCounters();
     const edit1 = fileEditTool('src/foo.ts');
     const edit2 = fileEditTool('src/foo.ts');
     const msgs: ContextMessage[] = [userMsg('edit 1'), edit1.assistant, edit1.result, userMsg('edit 2'), edit2.assistant, edit2.result, userMsg('done')];
     const result = collapseFileEdits(msgs, NO_PROTECTION);
-    const synthMessages = result.filter(
-      (m) => m.role === 'assistant' && Array.isArray(m.content) && m.content.some((p) => p.type === 'text' && p.text.includes('<file-edited')),
-    );
-    expect(synthMessages).toHaveLength(1);
+    const notes = getCompactionNotes(result);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].content).toContain('- src/foo.ts');
     expectInvariants(result);
   });
 
-  it('creates separate synthetic messages for different files', () => {
+  it('creates a single consolidated note for different files', () => {
     resetCounters();
     const editA = fileEditTool('src/a.ts');
     const editB = fileEditTool('src/b.ts');
@@ -661,11 +664,22 @@ describe('collapseFileEdits', () => {
       editC.result,
     ];
     const result = collapseFileEdits(msgs, NO_PROTECTION);
-    const synthMessages = result.filter(
-      (m) => m.role === 'assistant' && Array.isArray(m.content) && m.content.some((p) => p.type === 'text' && p.text.includes('<file-edited')),
-    );
-    // a.ts edits are grouped into one, b.ts is another
-    expect(synthMessages).toHaveLength(2);
+    const notes = getCompactionNotes(result);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].content).toContain('- src/a.ts');
+    expect(notes[0].content).toContain('- src/b.ts');
+    expectInvariants(result);
+  });
+
+  it('inserts the note after the last edit assistant message', () => {
+    resetCounters();
+    const editA = fileEditTool('src/a.ts');
+    const editB = fileEditTool('src/b.ts');
+    const msgs: ContextMessage[] = [userMsg('edit a'), editA.assistant, editA.result, userMsg('edit b'), editB.assistant, editB.result, userMsg('done')];
+    const result = collapseFileEdits(msgs, NO_PROTECTION);
+    const noteIndex = result.findIndex((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('<compacted-edits>'));
+    const editBUserIndex = result.findIndex((m) => m.role === 'user' && m.content === 'edit b');
+    expect(noteIndex).toBe(editBUserIndex + 1);
     expectInvariants(result);
   });
 
@@ -679,15 +693,13 @@ describe('collapseFileEdits', () => {
     expectInvariants(result);
   });
 
-  it('creates synthetic message for single edit too', () => {
+  it('creates compaction note for single edit too', () => {
     resetCounters();
     const edit = fileEditTool('src/foo.ts');
     const msgs: ContextMessage[] = [userMsg('edit'), edit.assistant, edit.result, userMsg('next')];
     const result = collapseFileEdits(msgs, NO_PROTECTION);
-    const synthMessages = result.filter(
-      (m) => m.role === 'assistant' && Array.isArray(m.content) && m.content.some((p) => p.type === 'text' && p.text.includes('<file-edited')),
-    );
-    expect(synthMessages).toHaveLength(1);
+    const notes = result.filter((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('<compacted-edits>'));
+    expect(notes).toHaveLength(1);
     expectInvariants(result);
   });
 });
@@ -711,6 +723,21 @@ describe('removeStaleFileReads', () => {
     const msgs = [userMsg('read'), read.assistant, read.result, userMsg('edit'), edit.assistant, edit.result];
     const collapsed = collapseFileEdits(msgs, NO_PROTECTION);
     const result = removeStaleFileReads(collapsed, NO_PROTECTION);
+    const hasRead = result.some((m) => m.role === 'tool' && m.content.some((p) => p.type === 'tool-result' && p.toolName === 'power---file_read'));
+    expect(hasRead).toBe(false);
+    expectInvariants(result);
+  });
+
+  it('removes stale read when edit is represented as a user compaction note from a previous run', () => {
+    resetCounters();
+    const read = fileReadTool('src/foo.ts');
+    const note: ContextMessage = {
+      id: nextId(),
+      role: 'user',
+      content: ['<compacted-edits>', 'Earlier file edits were compacted.', '- src/foo.ts', '</compacted-edits>'].join('\n'),
+    };
+    const msgs = [userMsg('read'), read.assistant, read.result, note];
+    const result = removeStaleFileReads(msgs, NO_PROTECTION);
     const hasRead = result.some((m) => m.role === 'tool' && m.content.some((p) => p.type === 'tool-result' && p.toolName === 'power---file_read'));
     expect(hasRead).toBe(false);
     expectInvariants(result);
@@ -764,6 +791,21 @@ describe('removeObsoleteSearches', () => {
     const search = globTool('**/*.ts');
     const edit = fileEditTool('src/foo.ts');
     const msgs: ContextMessage[] = [userMsg('search'), search.assistant, search.result, userMsg('edit'), edit.assistant, edit.result];
+    const result = removeObsoleteSearches(msgs, NO_PROTECTION);
+    const hasGlob = result.some((m) => m.role === 'tool' && m.content.some((p) => p.type === 'tool-result' && p.toolName === 'power---glob'));
+    expect(hasGlob).toBe(false);
+    expectInvariants(result);
+  });
+
+  it('removes glob that precedes a user compaction note from a previous run', () => {
+    resetCounters();
+    const search = globTool('**/*.ts');
+    const note: ContextMessage = {
+      id: nextId(),
+      role: 'user',
+      content: ['<compacted-edits>', 'Earlier file edits were compacted.', '- src/foo.ts', '</compacted-edits>'].join('\n'),
+    };
+    const msgs = [userMsg('search'), search.assistant, search.result, note];
     const result = removeObsoleteSearches(msgs, NO_PROTECTION);
     const hasGlob = result.some((m) => m.role === 'tool' && m.content.some((p) => p.type === 'tool-result' && p.toolName === 'power---glob'));
     expect(hasGlob).toBe(false);
@@ -1256,6 +1298,97 @@ describe('full pipeline invariants', () => {
       bashOutputs.push(parsed.stdout);
     }
     expect(new Set(bashOutputs).size).toBe(bashOutputs.length);
+  });
+});
+
+describe('smartCompactToTokenTarget', () => {
+  const protectedHistory = () => {
+    const recentRead = fileReadTool('recent.ts', 'Recent content '.repeat(200));
+    return [recentRead.assistant, recentRead.result, ...Array.from({ length: 8 }, () => userMsg('continue'))];
+  };
+
+  it('stops at the first level that meets the target, including unchanged prompt overhead', async () => {
+    const read = fileReadTool('old.ts', Array.from({ length: 100 }, (_, i) => `line ${i}`).join('\n'));
+    const messages = [read.assistant, read.result, ...protectedHistory()];
+    const overhead = 1000;
+    const tokensBefore = estimateContextMessageTokens(messages) + overhead;
+    const result = await smartCompactToTokenTarget(messages, CompactionLevel.One, { tokensBefore, threshold: tokensBefore - 50 });
+
+    expect(result.level).toBe(CompactionLevel.One);
+    expect(result.tokensAfter).toBe(estimateContextMessageTokens(result.messages) + overhead);
+    expect(result.tokensAfter).toBeLessThanOrEqual(tokensBefore - 50);
+  });
+
+  it('counts large JSON bash output savings and leaves the original history intact', async () => {
+    const bash = bashTool('list files', 'A line of command output.\n'.repeat(1000));
+    const messages = [bash.assistant, bash.result, ...protectedHistory()];
+    const original = structuredClone(messages);
+    const target = { tokensBefore: 10000, threshold: 9000, targetTokens: 8000 };
+    const result = await smartCompactToTokenTarget(messages, CompactionLevel.One, target);
+
+    expect(result.level).toBe(CompactionLevel.One);
+    expect(result.tokensAfter).toBeLessThanOrEqual(target.targetTokens);
+    expect(getTextOutput(getToolResultPart(result.messages, 'power---bash'))).toContain('redacted due to compaction');
+    expect(messages).toEqual(original);
+  });
+
+  it('tries level two when level one fits the trigger threshold but misses the lower target', async () => {
+    const read = fileReadTool('old.ts', Array.from({ length: 100 }, (_, i) => `line ${i}`).join('\n'));
+    const messages = [read.assistant, read.result, ...protectedHistory()];
+    const tokensBefore = estimateContextMessageTokens(messages) + 1000;
+    const threshold = estimateContextMessageTokens(await smartCompactMessages(messages)) + 1000;
+    const targetTokens = threshold - 50;
+    const result = await smartCompactToTokenTarget(messages, CompactionLevel.One, { tokensBefore, threshold, targetTokens });
+
+    expect(result.level).toBe(CompactionLevel.Two);
+    expect(result.tokensAfter).toBeLessThanOrEqual(targetTokens);
+  });
+
+  it('tries stronger levels even when earlier levels save nothing, without changing recent messages', async () => {
+    const read = fileReadTool('old.ts', 'Old content '.repeat(100));
+    const recent = protectedHistory();
+    const messages = [read.assistant, read.result, ...recent];
+    const original = structuredClone(messages);
+    const tokensBefore = estimateContextMessageTokens(messages) + 1000;
+    const threshold = tokensBefore - 50;
+    const result = await smartCompactToTokenTarget(messages, CompactionLevel.One, { tokensBefore, threshold });
+
+    expect(result.level).toBe(CompactionLevel.Three);
+    expect(result.tokensAfter).toBeLessThanOrEqual(threshold);
+    expect(result.messages.slice(-recent.length)).toEqual(recent);
+    expect(messages).toEqual(original);
+  });
+
+  it('does not re-enable a disabled pass to meet the target', async () => {
+    const read = fileReadTool('old.ts', 'Old content '.repeat(100));
+    const messages = [read.assistant, read.result, ...protectedHistory()];
+    const tokensBefore = estimateContextMessageTokens(messages) + 1000;
+    const result = await smartCompactToTokenTarget(
+      messages,
+      CompactionLevel.One,
+      { tokensBefore, threshold: tokensBefore - 50 },
+      { passes: { fileReads: false } },
+    );
+
+    expect(result.messages).toEqual(messages);
+    expect(result.tokensAfter).toBe(tokensBefore);
+  });
+
+  it('uses the strongest useful level and reports when it cannot fit the threshold', async () => {
+    const read = fileReadTool('old.ts', 'Old content '.repeat(100));
+    const messages = [
+      assistantReasoningMsg('Old reasoning '.repeat(200), 'Old answer'),
+      read.assistant,
+      read.result,
+      ...Array.from({ length: 50 }, () => userMsg('continue')),
+    ];
+    const target = { tokensBefore: estimateContextMessageTokens(messages) + 1000, threshold: 900 };
+    const result = await smartCompactToTokenTarget(messages, CompactionLevel.One, target);
+
+    expect(result.level).toBe(CompactionLevel.Max);
+    expect(result.tokensAfter).toBe(estimateContextMessageTokens(result.messages) + 1000);
+    expect(getTextOutput(getToolResultPart(result.messages, 'power---file_read'))).toContain('result redacted');
+    expect(formatSmartCompactionResult('en', target, result)).toContain('Still above the 900-token threshold after trying the maximum level.');
   });
 });
 

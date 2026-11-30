@@ -179,7 +179,18 @@ export const AgentsProvider = ({ children }: AgentsProviderProps) => {
       getWorkflowAgentProfiles,
       updateProfilesOrder,
     }),
-    [optimisticProfiles, loading, error, createProfile, updateProfile, deleteProfile, refreshProfiles, getProfiles, getWorkflowAgentProfiles, updateProfilesOrder],
+    [
+      optimisticProfiles,
+      loading,
+      error,
+      createProfile,
+      updateProfile,
+      deleteProfile,
+      refreshProfiles,
+      getProfiles,
+      getWorkflowAgentProfiles,
+      updateProfilesOrder,
+    ],
   );
 
   return <AgentsContext.Provider value={value}>{children}</AgentsContext.Provider>;

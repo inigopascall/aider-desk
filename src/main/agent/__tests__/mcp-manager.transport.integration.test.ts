@@ -47,11 +47,11 @@ const createLegacySseServer = async () => {
   let sseResponse: ServerResponse | null = null;
   let streamableHttpProbeCount = 0;
   let sseConnectionCount = 0;
-  const receivedHeaderValues: Array<string | undefined> = [];
+  const receivedHeaderValues: Array<{ path: string | undefined; value: string | undefined }> = [];
 
   const handleRequest = async (request: IncomingMessage, response: ServerResponse) => {
     const header = request.headers['x-test-header'];
-    receivedHeaderValues.push(Array.isArray(header) ? header[0] : header);
+    receivedHeaderValues.push({ path: request.url, value: Array.isArray(header) ? header[0] : header });
 
     if (request.method === 'POST' && request.url === '/sse') {
       streamableHttpProbeCount += 1;
@@ -166,9 +166,13 @@ describe('McpManager remote transport fallback', () => {
         headers: { 'X-Test-Header': 'test-value' },
       };
       const tools = await manager.getMcpServerTools('legacy-sse-server', config);
-      const { connectors } = await (manager as unknown as TestableMcpManager).initMcpConnectors({ 'legacy-sse-server': config }, '/project', '/project', false, [
-        'legacy-sse-server',
-      ]);
+      const { connectors } = await (manager as unknown as TestableMcpManager).initMcpConnectors(
+        { 'legacy-sse-server': config },
+        '/project',
+        '/project',
+        false,
+        ['legacy-sse-server'],
+      );
 
       expect(tools).toEqual([
         {
@@ -181,7 +185,13 @@ describe('McpManager remote transport fallback', () => {
       expect(connectors).toHaveLength(1);
       expect(testServer.getStreamableHttpProbeCount()).toBe(1);
       expect(testServer.getSseConnectionCount()).toBe(1);
-      expect(new Set(testServer.getReceivedHeaderValues())).toEqual(new Set(['test-value']));
+      const receivedRequests = testServer.getReceivedHeaderValues();
+      const sseRequests = receivedRequests.filter((request) => request.path === '/sse');
+      const messageRequests = receivedRequests.filter((request) => request.path === '/message');
+      expect(sseRequests.length).toBeGreaterThan(0);
+      expect(messageRequests.length).toBeGreaterThan(0);
+      expect(sseRequests.every((request) => request.value === 'test-value')).toBe(true);
+      expect(messageRequests.every((request) => request.value === undefined)).toBe(true);
     } finally {
       await manager.close();
       await testServer.close();

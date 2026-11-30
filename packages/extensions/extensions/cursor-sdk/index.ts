@@ -5,7 +5,7 @@ import { Agent, Cursor } from '@cursor/sdk';
 
 import { CursorRunSession } from './lifecycle';
 import { formatCursorError } from './diagnostics';
-import { createModelAliases, resolveModelSelection } from './model-selection';
+import { createModelAliases, createModelSelections, resolveModelSelection } from './model-selection';
 import {
   completeCursorTaskPromptContext,
   createCursorTaskPromptContext,
@@ -649,10 +649,10 @@ const configComponentJsx = readFileSync(join(__dirname, './ConfigComponent.jsx')
 export default class CursorSdkExtension implements Extension {
   static metadata = {
     name: 'Cursor SDK',
-    version: '4.8.0',
+    version: '4.8.3',
     description: 'Integrates the Cursor SDK as a provider with cursor-sdk/ prefix, overriding the agent loop',
     author: 'wladimiiir',
-    iconUrl: 'https://raw.githubusercontent.com/hotovo/aider-desk/refs/heads/main/packages/extensions/extensions/cursor-sdk/icon.png',
+    iconUrl: 'https://raw.githubusercontent.com/magiksoft/aider-desk/refs/heads/main/packages/extensions/extensions/cursor-sdk/icon.png',
     capabilities: ['providers', 'agent-loop'],
   };
 
@@ -700,9 +700,10 @@ export default class CursorSdkExtension implements Extension {
             }
             try {
               const cursorModels = await Cursor.models.list({ apiKey });
-              this.modelSelections.clear();
+              this.modelSelections = createModelSelections(cursorModels);
+              const reservedIds = new Set(cursorModels.map((model) => model.id));
               const models: Model[] = cursorModels.flatMap((cursorModel) => {
-                const aliases = createModelAliases(cursorModel);
+                const aliases = createModelAliases(cursorModel, reservedIds);
                 if (aliases.length > 1) {
                   context.log(
                     `Cursor model variants for ${cursorModel.id}: ${aliases
@@ -711,10 +712,7 @@ export default class CursorSdkExtension implements Extension {
                     'debug',
                   );
                 }
-                return aliases.map((alias) => {
-                  this.modelSelections.set(alias.id, alias.selection);
-                  return { id: alias.id, providerId: profile.id };
-                });
+                return aliases.map((alias) => ({ id: alias.id, providerId: profile.id }));
               });
               return { models, success: true };
             } catch (err) {
@@ -788,19 +786,6 @@ export default class CursorSdkExtension implements Extension {
       const { data, mimeType } = parseDataUrl(dataUrl);
       return { data, mimeType };
     });
-    // Skills activated via /skill:<name> commands are already persisted in AiderDesk context
-    // (Task.runPrompt strips the prefix before onAgentStarted), but the Cursor agent manages its own
-    // context and never sees them. Attach the skill content to this message — the same way Cursor
-    // attaches the skill when a user invokes it via /name in Cursor chat.
-    const activatedSkills = collectActivatedSkills(event.contextMessages ?? []);
-    let agentPrompt = prompt;
-    if (activatedSkills.length > 0) {
-      context.log(`Injecting activated skill(s) into the prompt: ${activatedSkills.map((s) => s.name).join(', ')}`, 'info');
-      const skillBlock = activatedSkills.map(({ name, content }) => `<skill name="${name}">\n${content}\n</skill>`).join('\n\n');
-      agentPrompt = `${skillBlock}\n\n${agentPrompt}`;
-    }
-
-    const sendMessage: string | SDKUserMessage = sdkImages.length > 0 ? { text: agentPrompt, images: sdkImages } : agentPrompt;
     if (sdkImages.length > 0) {
       context.log(`Sending ${sdkImages.length} image(s) to Cursor agent`, 'info');
     }
@@ -823,12 +808,7 @@ export default class CursorSdkExtension implements Extension {
     if (!this.modelSelections.has(rawModelId)) {
       try {
         const cursorModels = await Cursor.models.list({ apiKey });
-        this.modelSelections.clear();
-        for (const cursorModel of cursorModels) {
-          for (const alias of createModelAliases(cursorModel)) {
-            this.modelSelections.set(alias.id, alias.selection);
-          }
-        }
+        this.modelSelections = createModelSelections(cursorModels);
       } catch (err) {
         context.log(`Failed to refresh Cursor models: ${formatCursorError(err, [apiKey])}`, 'warn');
       }
@@ -900,6 +880,22 @@ export default class CursorSdkExtension implements Extension {
         };
         await taskContext.addContextMessage(userMessage);
       }
+
+      const skillMessages: ContextMessage[] = [];
+      for (const skillName of event.skillsToActivate ?? []) {
+        const messages = await taskContext.activateSkill(skillName);
+        if (messages) {
+          skillMessages.push(...messages);
+        }
+      }
+      const activatedSkills = new Map(collectActivatedSkills([...(event.contextMessages ?? []), ...skillMessages]).map((skill) => [skill.name, skill]));
+      let agentPrompt = prompt;
+      if (activatedSkills.size > 0) {
+        context.log(`Injecting activated skill(s) into the prompt: ${[...activatedSkills.keys()].join(', ')}`, 'info');
+        const skillBlock = [...activatedSkills.values()].map(({ name, content }) => `<skill name="${name}">\n${content}\n</skill>`).join('\n\n');
+        agentPrompt = `${skillBlock}\n\n${agentPrompt}`;
+      }
+      const sendMessage: string | SDKUserMessage = sdkImages.length > 0 ? { text: agentPrompt, images: sdkImages } : agentPrompt;
 
       const sendOptions = {
         ...(mcpServers && Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),

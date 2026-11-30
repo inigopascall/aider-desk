@@ -310,8 +310,8 @@ export const setupIpcHandlers = (eventsHandler: EventsHandler, serverController:
     return await eventsHandler.honeConversation(baseDir, taskId, preserveCount);
   });
 
-  ipcMain.handle('undo-context-change', async (_event, baseDir: string, taskId: string) => {
-    return await eventsHandler.undoContextChange(baseDir, taskId);
+  ipcMain.handle('undo-context-change', async (_event, baseDir: string, taskId: string, checkpointId?: string) => {
+    return await eventsHandler.undoContextChange(baseDir, taskId, checkpointId);
   });
 
   ipcMain.handle('handoff-conversation', async (_event, baseDir: string, taskId: string, focus?: string) => {
@@ -354,8 +354,12 @@ export const setupIpcHandlers = (eventsHandler: EventsHandler, serverController:
     return await eventsHandler.forkTask(baseDir, taskId, messageId);
   });
 
-  ipcMain.handle('get-tasks', async (_, baseDir: string) => {
-    return await eventsHandler.getTasks(baseDir);
+  ipcMain.handle('fork-task-from-checkpoint', async (_, baseDir: string, taskId: string, checkpointId: string) => {
+    return await eventsHandler.forkTaskFromCheckpoint(baseDir, taskId, checkpointId);
+  });
+
+  ipcMain.handle('get-tasks', async (_, baseDir: string, includeArchived = false) => {
+    return await eventsHandler.getTasks(baseDir, includeArchived);
   });
 
   ipcMain.handle('load-task', async (_, baseDir: string, taskId: string) => {
@@ -382,8 +386,8 @@ export const setupIpcHandlers = (eventsHandler: EventsHandler, serverController:
     return await eventsHandler.getMcpOAuthStatus(serverName, config, projectDir);
   });
 
-  ipcMain.handle('start-mcp-oauth', async (_, serverName: string, config?: McpServerConfig, projectDir?: string) => {
-    return await eventsHandler.startMcpOAuth(serverName, config, projectDir);
+  ipcMain.handle('start-mcp-oauth', async (_, serverName: string, config?: McpServerConfig, projectDir?: string, reopen?: boolean) => {
+    return await eventsHandler.startMcpOAuth(serverName, config, projectDir, reopen);
   });
 
   ipcMain.handle('disconnect-mcp-oauth', async (_, serverName: string, config?: McpServerConfig, projectDir?: string) => {
@@ -443,6 +447,8 @@ export const setupIpcHandlers = (eventsHandler: EventsHandler, serverController:
   ipcMain.handle('reload-extension', async (_, filePath: string, projectDir?: string) => {
     return await eventsHandler.reloadExtension(filePath, projectDir);
   });
+
+  ipcMain.handle('get-task-state-definitions', (_, projectDir?: string) => eventsHandler.getTaskStateDefinitions(projectDir));
 
   ipcMain.handle('get-extension-ui-components', (_, placement?: string, projectDir?: string, taskId?: string) => {
     return eventsHandler.getUIComponents(placement, projectDir, taskId);
@@ -646,6 +652,10 @@ export const setupIpcHandlers = (eventsHandler: EventsHandler, serverController:
     await eventsHandler.restoreFile(baseDir, taskId, filePath, previousPath);
   });
 
+  ipcMain.handle('read-image', async (_, baseDir: string, taskId: string, filePath: string) => {
+    return await eventsHandler.readImage(baseDir, taskId, filePath);
+  });
+
   ipcMain.handle('read-file', async (_, baseDir: string, taskId: string, filePath: string) => {
     return await eventsHandler.readFile(baseDir, taskId, filePath);
   });
@@ -683,9 +693,12 @@ export const setupIpcHandlers = (eventsHandler: EventsHandler, serverController:
     await eventsHandler.createGitBranch(baseDir, taskId, name, startPoint, checkout);
   });
 
-  ipcMain.handle('checkout-git-branch', async (_, baseDir: string, taskId: string, branch: string, createTracking?: boolean, takeOver?: boolean) => {
-    await eventsHandler.checkoutGitBranch(baseDir, taskId, branch, createTracking, takeOver);
-  });
+  ipcMain.handle(
+    'checkout-git-branch',
+    async (_, baseDir: string, taskId: string, branch: string, createTracking?: boolean, takeOver?: boolean, smartCheckout?: boolean) => {
+      return await eventsHandler.checkoutGitBranch(baseDir, taskId, branch, createTracking, takeOver, smartCheckout);
+    },
+  );
 
   ipcMain.handle('delete-git-branch', async (_, baseDir: string, taskId: string, branch: string, force?: boolean) => {
     await eventsHandler.deleteGitBranch(baseDir, taskId, branch, force);

@@ -1,12 +1,25 @@
-import { describe, expect, it, vi } from 'vitest';
-import { ToolRecoveryMode } from '@common/types';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DefaultTaskState, ToolRecoveryMode } from '@common/types';
 
 import { Task } from '../task';
 
-import { DurabilityManager } from '@/agent/durability/durability-manager';
+import { DurabilityManager, LIVENESS_STALE_MS } from '@/agent/durability/durability-manager';
 import { createMockAgentProfile } from '@/__tests__/mocks';
 
+const recoveryFlags = vi.hoisted(() => ({ disabled: false }));
+
+vi.mock('@/constants', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/constants')>()),
+  get DISABLE_RECOVERY() {
+    return recoveryFlags.disabled;
+  },
+}));
 vi.mock('@/logger');
+
+afterEach(() => {
+  recoveryFlags.disabled = false;
+  vi.useRealTimers();
+});
 
 const createFixture = () => {
   const rows = new Map<string, string>();
@@ -18,6 +31,8 @@ const createFixture = () => {
     deleteAgentExecution: vi.fn((_project: string, _task: string, id: string) => {
       rows.delete(id);
     }),
+    touchAgentExecutions: vi.fn(),
+    getAgentHeartbeatAt: vi.fn(() => new Map()),
   };
   const manager = new DurabilityManager(storage, '/project', 'task');
   const profile = createMockAgentProfile();
@@ -51,8 +66,10 @@ const createFixture = () => {
     cleanupChunkBuffers: vi.fn(),
     initialized: false,
     init: vi.fn(async () => undefined),
+    ensureWorktreeCreated: vi.fn(async () => undefined),
     getTaskAgentProfile: vi.fn(async () => profile),
-    runPromptInAgent: vi.fn(async () => undefined),
+    runPromptInAgent: vi.fn(async () => []),
+    saveTask: vi.fn(async () => undefined),
     persistDurableMessages: vi.fn(async () => undefined),
     store: { getSettings: () => ({ language: 'en', resumeAgentAfterRestart: true }) },
   };
@@ -60,6 +77,64 @@ const createFixture = () => {
 };
 
 describe('Task durability lifecycle', () => {
+  it('does not flush cancelled executions or resume tasks when recovery is disabled', async () => {
+    const { task, fake, manager, storage } = createFixture();
+    const flushCancelled = vi.spyOn(manager, 'flushCancelled');
+    storage.deleteAgentExecution.mockClear();
+    storage.saveAgentExecution.mockClear();
+    recoveryFlags.disabled = true;
+
+    await Task.prototype.recoverDurableExecutions.call(task);
+
+    expect(flushCancelled).not.toHaveBeenCalled();
+    expect(fake.init).not.toHaveBeenCalled();
+    expect(fake.runPromptInAgent).not.toHaveBeenCalled();
+    expect(storage.deleteAgentExecution).not.toHaveBeenCalled();
+    expect(storage.saveAgentExecution).not.toHaveBeenCalled();
+    expect(manager.get('root')).toBeDefined();
+  });
+
+  it('skips recovery when another instance is still touching the journal', async () => {
+    vi.useFakeTimers();
+    const { task, fake, manager, storage } = createFixture();
+    const flushCancelled = vi.spyOn(manager, 'flushCancelled');
+    storage.getAgentHeartbeatAt.mockImplementation(() => new Map([['root', Date.now()]]));
+
+    const recovery = Task.prototype.recoverDurableExecutions.call(task);
+    await vi.advanceTimersByTimeAsync(LIVENESS_STALE_MS);
+    await recovery;
+
+    expect(flushCancelled).not.toHaveBeenCalled();
+    expect(fake.runPromptInAgent).not.toHaveBeenCalled();
+    expect(manager.get('root')).toBeDefined();
+  });
+
+  it('recovers a journal that looked fresh but stopped advancing (owner just crashed)', async () => {
+    vi.useFakeTimers();
+    const { task, fake, storage } = createFixture();
+    // Fresh on the first read (owner seemed alive), stale afterwards (owner stopped touching).
+    let freshnessReads = 0;
+    storage.getAgentHeartbeatAt.mockImplementation(() => {
+      freshnessReads++;
+      return new Map([['root', freshnessReads <= 1 ? Date.now() : Date.now() - LIVENESS_STALE_MS - 1]]);
+    });
+
+    const recovery = Task.prototype.recoverDurableExecutions.call(task);
+    await vi.advanceTimersByTimeAsync(LIVENESS_STALE_MS + 1);
+    await recovery;
+
+    expect(fake.runPromptInAgent).toHaveBeenCalledOnce();
+  });
+
+  it('recovers when the journal has gone stale (no other instance touching it)', async () => {
+    const { task, fake, storage } = createFixture();
+    storage.getAgentHeartbeatAt.mockImplementation(() => new Map([['root', Date.now() - LIVENESS_STALE_MS - 60_000]]));
+
+    await Task.prototype.recoverDurableExecutions.call(task);
+
+    expect(fake.runPromptInAgent).toHaveBeenCalledOnce();
+  });
+
   it('localizes missing-profile recovery errors without executing the task', async () => {
     const { task, fake, manager } = createFixture();
     Object.assign(fake, { getTaskAgentProfile: vi.fn(async () => null), store: { getSettings: () => ({ language: 'zh' }) }, addLogMessage: vi.fn() });
@@ -107,6 +182,39 @@ describe('Task durability lifecycle', () => {
     await Task.prototype.recoverDurableExecutions.call(task);
     expect(fake.init).toHaveBeenCalledOnce();
     expect(fake.runPromptInAgent).toHaveBeenCalledExactlyOnceWith(profile, 'agent', null, { id: 'root' });
+    expect(fake.extensionManager.dispatchEvent).toHaveBeenCalledExactlyOnceWith('onPromptFinished', { responses: [] }, fake.project, task);
+  });
+
+  it('waits for recovered execution before dispatching prompt finished', async () => {
+    const { task, fake } = createFixture();
+    let finish = () => {};
+    let started = () => {};
+    const execution = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const executionStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    fake.runPromptInAgent.mockImplementation(async () => {
+      started();
+      await execution;
+      return [];
+    });
+
+    const recovery = Task.prototype.recoverDurableExecutions.call(task);
+    await executionStarted;
+    expect(fake.extensionManager.dispatchEvent).not.toHaveBeenCalled();
+    finish();
+    await recovery;
+    expect(fake.extensionManager.dispatchEvent).toHaveBeenCalledExactlyOnceWith('onPromptFinished', { responses: [] }, fake.project, task);
+  });
+
+  it('does not dispatch prompt finished when recovery throws', async () => {
+    const { task, fake } = createFixture();
+    fake.runPromptInAgent.mockRejectedValue(new Error('Recovery failed'));
+
+    await expect(Task.prototype.recoverDurableExecutions.call(task)).rejects.toThrow('Recovery failed');
+    expect(fake.extensionManager.dispatchEvent).not.toHaveBeenCalled();
   });
 
   it('does not auto-resume executions when resume-after-restart is disabled, but still finalizes cancelled ones', async () => {
@@ -127,6 +235,19 @@ describe('Task durability lifecycle', () => {
     await Task.prototype.recoverDurableExecutions.call(task);
     expect(runSubagent).toHaveBeenCalledExactlyOnceWith(subagentProfile, '', [], [], undefined, undefined, { id: 'standalone' });
     expect(fake.runPromptInAgent).toHaveBeenCalledOnce();
+    expect(fake.extensionManager.dispatchEvent).toHaveBeenCalledExactlyOnceWith('onPromptFinished', { responses: [] }, fake.project, task);
+  });
+
+  it('does not dispatch prompt finished for standalone subagent recovery', async () => {
+    const { task, fake, manager, profile } = createFixture();
+    manager.clear();
+    manager.begin({ promptContext: { id: 'standalone' }, profile: { ...profile, isSubagent: true }, mode: 'subagent', contextMessages: [], contextFiles: [] });
+    Object.assign(fake, { runSubagent: vi.fn(async () => []) });
+
+    await Task.prototype.recoverDurableExecutions.call(task);
+
+    expect(fake.runPromptInAgent).not.toHaveBeenCalled();
+    expect(fake.extensionManager.dispatchEvent).not.toHaveBeenCalled();
   });
 
   it('finalizes and clears cancelled journals without restarting tasks', async () => {
@@ -145,7 +266,7 @@ it('uses fresh execution attempts when rerunning the same user message and rejec
   manager.clear();
   const attempts: import('@common/types').PromptContext[] = [];
   Object.assign(fake, {
-    task: { name: 'Existing task', agentProfileId: profile.id },
+    task: { name: 'Existing task', agentProfileId: profile.id, state: DefaultTaskState.ReadyForReview },
     queuedPrompts: [],
     isPromptRunning: vi.fn(() => false),
     getTaskAgentProfile: vi.fn(async () => profile),
@@ -168,6 +289,7 @@ it('uses fresh execution attempts when rerunning the same user message and rejec
   await Task.prototype.runPrompt.call(fake as unknown as Task, 'Original request', 'agent', false, 'retained-user-message', false);
   await Task.prototype.runPrompt.call(fake as unknown as Task, 'Revised request', 'agent', false, 'retained-user-message', false);
   expect(attempts).toHaveLength(2);
+  expect(fake.extensionManager.dispatchEvent.mock.calls.filter(([name]) => name === 'onPromptFinished')).toHaveLength(2);
   expect(attempts[0].id).not.toBe(attempts[1].id);
   expect(attempts.map((attempt) => attempt.userMessageId)).toEqual(['retained-user-message', 'retained-user-message']);
   manager.completeTool(attempts[0].id, 'read', 'Stale result');

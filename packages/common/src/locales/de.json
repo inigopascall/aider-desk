@@ -1,4 +1,23 @@
 {
+  "fileLink": {
+    "downloadTitle": "Datei herunterladen",
+    "downloadPrompt": "Diese Datei herunterladen?",
+    "download": "Herunterladen",
+    "copyPath": "Dateipfad kopieren",
+    "openError": "Die Datei kann nicht geöffnet werden. Sie fehlt möglicherweise oder ist nicht zugänglich.",
+    "downloadError": "Die Datei kann nicht heruntergeladen werden. Sie fehlt möglicherweise oder ist nicht zugänglich.",
+    "copyError": "Der Dateipfad kann nicht kopiert werden.",
+    "readonly": "Dateidownloads sind im schreibgeschützten Modus nicht verfügbar. Sie können den Dateipfad kopieren."
+  },
+  "splitButton": {
+    "moreActions": "Weitere Aktionen"
+  },
+  "startup": {
+    "downloading": "Anwendung wird heruntergeladen…",
+    "starting": "Anwendung wird gestartet…",
+    "error": "AiderDesk konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.",
+    "retry": "Erneut versuchen"
+  },
   "projectTrust": {
     "title": "Diesem Projekt vertrauen?",
     "warning": "Dieses Projekt enthält Agenten, MCP-Server oder Erweiterungen. Sie können schädlichen Code mit Ihren Benutzerrechten ausführen, auf Ihre Dateien und Anmeldeinformationen zugreifen oder Daten an externe Dienste senden.",
@@ -72,6 +91,11 @@
     "gitBranches": "Git-Zweige anzeigen"
   },
   "common": {
+    "forkBeforeCompaction": "Vor der Komprimierung abzweigen",
+    "restoreContextFailed": "Dieser Komprimierungspunkt konnte nicht wiederhergestellt werden. Die Sicherung fehlt möglicherweise oder ist nicht lesbar.",
+    "autonomyManual": "Manuell",
+    "autonomyGuided": "Geführt",
+    "autonomyAutonomous": "Automatisch",
     "settings": "Einstellungen",
     "cancel": "Abbrechen",
     "save": "Speichern",
@@ -190,6 +214,10 @@
         "3": ".env und .aider.conf.yaml werden ebenfalls gelesen wie bei Aider"
       },
       "configureLater": "Sie können das auch später in den Einstellungen machen.",
+      "modelTitle": "Aider-Modell auswählen",
+      "modelDescription": "Wählen Sie das Hauptmodell für neue Aider-Aufgaben. Automatisch wählt ein verfügbares Modell Ihrer konfigurierten Anbieter. Sie können diese Vorgaben später unter Einstellungen → Aider ändern.",
+      "advancedSettings": "Erweiterte Einstellungen (optional)",
+      "noModels": "Es sind noch keine Modelle verfügbar. Gehen Sie zurück, um einen Anbieter zu verbinden, oder fahren Sie mit Automatisch fort und konfigurieren Sie später einen Anbieter in den Einstellungen.",
       "fineTuneTitle": "Aider feinjustieren (optional)",
       "fineTuneDescription": "Fortgeschrittene Benutzer können zusätzliche Aider-Einstellungen und Umgebungsvariablen konfigurieren. Dieser Schritt ist vollständig optional und kann sicher übersprungen werden.",
       "fineTuneNote": "Hinweis: Diese Einstellungen sind für fortgeschrittene Benutzer, die das Verhalten von Aider anpassen möchten. Die meisten Benutzer können diesen Schritt überspringen und diese später in den Einstellungen konfigurieren.",
@@ -287,7 +315,12 @@
     "pasteServerAs": "Fügen Sie Ihren Server ein als:\n\n{{example}}\n\noder\n\n{{exampleNoParent}}\n\noder\n\n{{exampleBare}}",
     "invalidConfig": "Ungültige Konfiguration",
     "emptyConfig": "Konfiguration darf nicht leer sein",
-    "configHint": "Sie können mehrere Server gleichzeitig hinzufügen, indem Sie ein JSON-Objekt mit mehreren Serverkonfigurationen einfügen.\n\nSie können ${projectDir} in env und args verwenden, um auf das aktuelle Projektverzeichnis zu verweisen.",
+    "configHint": "Sie können mehrere Server gleichzeitig hinzufügen, indem Sie ein JSON-Objekt mit mehreren Serverkonfigurationen einfügen.\n\nSie können ${projectDir} in env und args verwenden, um auf das aktuelle Projektverzeichnis zu verweisen.\n\nEine optionale \"scope\"-Eigenschaft steuert die Connector-Freigabe (\"project\", \"task\" oder \"global\").",
+    "additionalProperties": "Zusätzliche Eigenschaften",
+    "scopeDescription": "steuert, wie der Serverprozess geteilt wird:",
+    "scopeProject": "project (Standard für Kommando-Server) — ein Prozess, geteilt über alle Tasks und Worktrees des Projekts",
+    "scopeTask": "task — isolierter Prozess pro Task/Worktree, für Server, die vom Arbeitsverzeichnis abhängen",
+    "scopeGlobal": "global (Standard für URL-Server) — ein Prozess, geteilt über alle Projekte",
     "viewExamples": "Beispiele anzeigen"
   },
   "model": {
@@ -309,6 +342,21 @@
     "resetZoom": "Zoom zurücksetzen"
   },
   "modelLibrary": {
+    "modalities": {
+      "label": "Modalitäten",
+      "input": "Eingabe",
+      "inputTooltip": "Modalitäten, die das Modell als Eingabe verstehen kann.",
+      "output": "Ausgabe",
+      "outputTooltip": "Modalitäten, die das Modell als Ausgabe erzeugen kann.",
+      "text": "Text",
+      "image": "Bild",
+      "audio": "Audio",
+      "video": "Video",
+      "pdf": "PDF",
+      "unknown": "Unbekannte Modalitäten",
+      "unknownTooltip": "Die Modellfähigkeiten sind unbekannt. Die Anhangsprüfung wird übersprungen.",
+      "description": "Bildeingabe bedeutet Bilderkennung, nicht Bilderzeugung. Ohne Metadaten sind keine Modalitäten ausgewählt und die Anhangsprüfung wird übersprungen. Änderungen an dieser Auswahl speichern modellspezifische Fähigkeiten; andere Einstellungen überschreiben sie nicht. Eine leere Auswahl bedeutet ausdrücklich keine unterstützten Modalitäten."
+    },
     "enableVoiceControl": "Sprachsteuerung aktivieren",
     "enableVoiceControlOnlyOneInfo": "Es kann jeweils nur ein Anbieter aktiviert sein.",
     "voiceControl": "Sprachsteuerung",
@@ -389,6 +437,8 @@
     },
     "disableStreaming": "Streaming deaktivieren",
     "disableStreamingInfo": "Deaktiviert das Streaming von Antworten. Verwenden Sie dies, wenn der Anbieter oder das Modell keine Streaming-Antworten unterstützt.",
+    "requireStreaming": "Streaming erforderlich",
+    "requireStreamingInfo": "Erfordert Streaming für alle Anfragen, einschließlich Hintergrundgenerierung. Verwenden Sie dies für Modelle, die Anfragen ohne Streaming ablehnen.",
     "disableToolCallStreaming": "Tool-Call-Streaming deaktivieren",
     "disableToolCallStreamingInfo": "Deaktiviert das Streaming der Tool-Call-Eingabe. Tool-Aufrufe werden weiterhin ausgeführt, aber ihre Argumente werden nicht schrittweise angezeigt.",
     "trackTokenUsage": "Token-Nutzung verfolgen",
@@ -517,6 +567,12 @@
     "getApiKeyLink": "LLM-API-Schlüssel abrufen",
     "apiKey": "API-Schlüssel"
   },
+  "openLlm": {
+    "docsLink": "OpenLLM-Einrichtungsanleitung",
+    "baseUrl": "Basis-URL",
+    "apiKey": "API-Schlüssel",
+    "apiKeyHint": "Lassen Sie den API-Schlüssel leer, um den angemeldeten lokalen Daemon zu verwenden. Für die Cloud verwenden Sie https://www.openllm.sh/v1 mit einem API-Schlüssel."
+  },
   "zaiPlan": {
     "getApiKeyLink": "Z.AI-API-Schlüssel abrufen",
     "apiKey": "API-Schlüssel",
@@ -574,6 +630,7 @@
     "openai": "OpenAI",
     "opencode": "OpenCode ZEN",
     "opencode-go": "OpenCode Go",
+    "openllm": "OpenLLM",
     "openai-compatible": "OpenAI-kompatibel",
     "openrouter": "OpenRouter",
     "requesty": "Requesty",
@@ -657,6 +714,20 @@
       "search": {
         "placeholder": "Erweiterungen suchen..."
       },
+      "filters": "Filter",
+      "noReadme": "Für diese Erweiterung ist keine README verfügbar.",
+      "source": {
+        "allSources": "Alle Quellen",
+        "official": "Offiziell",
+        "community": "Community",
+        "custom": "Benutzerdefiniert"
+      },
+      "sources": {
+        "title": "Quellen verwalten",
+        "manage": "Quellen verwalten",
+        "addRepository": "Repository hinzufügen",
+        "locked": "Gesperrt"
+      },
       "capabilities": {
         "all": "Alle"
       },
@@ -674,8 +745,6 @@
       },
       "by": "von",
       "enabled": "Aktiviert",
-      "active": "Aktiv",
-      "disabled": "Deaktiviert",
       "projectSpecific": "Projekt",
       "totalInstalls": "Installationen insgesamt",
       "hasDependencies": "Hat Abhängigkeiten",
@@ -830,6 +899,10 @@
       "commitMessageModel": "Commit-Nachricht",
       "commitMessageModelTooltip": "Modell, das zum Generieren von Commit-Nachrichten verwendet wird",
       "inheritModel": "Vererben",
+      "compactionModel": "Kompaktierungsmodell",
+      "handoffModel": "Übergabemodell",
+      "useCurrentTaskModel": "Aktuelles Modell der Aufgabe verwenden",
+      "contextModelTooltip": "Modell für manuelle und automatische Kompaktierung oder Übergabe im Agentenmodus. Jeder Typ behält seine eigene Auswahl. Ein anderes Modell muss die Kontextgröße der Unterhaltung unterstützen und kann zwischengespeicherte Eingaben möglicherweise nicht wiederverwenden.",
       "defaultWorkingMode": "Standard-Arbeitsmodus",
       "defaultWorkingModeTooltip": "Der Standard-Arbeitsmodus für neue Aufgaben. Lokal arbeitet direkt im Projektverzeichnis, Worktree verwendet einen isolierten Git-Worktree."
     },
@@ -994,7 +1067,16 @@
       "envVarsDocumentation": "Die Dokumentation für Umgebungsvariablen finden Sie unter",
       "context": "Kontext",
       "addRuleFiles": "Regeldateien aus dem Verzeichnis <file>.aider-desk/rules</file> des Projekts als Nur-Lesen-Dateien hinzufügen.",
-      "confirmBeforeEdit": "Vor dem Bearbeiten von Dateien bestätigen"
+      "confirmBeforeEdit": "Vor dem Bearbeiten von Dateien bestätigen",
+      "models": "Modelle",
+      "auto": "Automatisch",
+      "inherited": "Geerbt",
+      "automaticModel": "Automatisch",
+      "inheritMainModel": "Vom Hauptmodell erben",
+      "globalSettings": "Global",
+      "additionalOptions": "Zusätzliche Aider-Optionen",
+      "addRuleFilesLabel": "Projektregeldateien einbeziehen",
+      "projectEnvironmentHint": "Projektschlüssel überschreiben entsprechende globale Umgebungsvariablen. Andere globale Schlüssel bleiben verfügbar."
     },
     "common": {
       "showSecrets": "Geheimnisse anzeigen",
@@ -1178,6 +1260,8 @@
         "all": "Alle",
         "loading": "Erinnerungen werden geladen...",
         "empty": "Keine Erinnerungen gefunden.",
+        "search": "Suche",
+        "searchPlaceholder": "Erinnerungen nach Inhalt filtern...",
         "delete": "Löschen",
         "deleteAllForProject": "Alle für Projekt löschen",
         "deleteDialogTitle": "Gedächtnis löschen",
@@ -1226,6 +1310,10 @@
       "turn": "Runde {{number}}",
       "userPrompt": "Ihr Prompt",
       "assistantReply": "Letzte Antwort",
+      "info": "Information",
+      "warning": "Warnung",
+      "error": "Fehler",
+      "goToLog": "Zur Protokollnachricht „{{label}}“ springen",
       "emptyPreview": "Keine Textvorschau",
       "goToMessage": "Zu {{label}} in Runde {{number}} springen"
     },
@@ -1258,7 +1346,7 @@
     "appCrash": {
       "title": "Etwas ist schiefgelaufen",
       "message": "Ein unerwarteter Fehler ist aufgetreten und die Anwendung konnte nicht fortfahren.",
-      "reportIssue": "Bitte erwägen Sie, ein Problem unter <a>https://github.com/hotovo/aider-desk/issues</a> zu melden. Vielen Dank.",
+      "reportIssue": "Bitte erwägen Sie, ein Problem unter <a>https://github.com/magiksoft/aider-desk/issues</a> zu melden. Vielen Dank.",
       "reload": "Neu laden",
       "details": "Fehlerdetails",
       "copy": "Kopieren",
@@ -1303,7 +1391,8 @@
   "addFileDialog": {
     "title": "Kontextdateien hinzufügen",
     "browse": "Dateien durchsuchen",
-    "readOnly": "Nur-Lesen"
+    "readOnly": "Nur-Lesen",
+    "dropFilesNotSupportedInBrowser": "Das Ablegen lokaler Dateien wird im Browser-Modus nicht unterstützt. Füge Dateien hinzu, indem du ihren Pfad eingibst."
   },
   "fileFinder": {
     "addPathTooltip": "Pfad hinzufügen",
@@ -1336,12 +1425,21 @@
     "saveAllTooltip": "Alle geöffneten Dateien speichern",
     "savedAll": "{{count}} Dateien gespeichert",
     "closeTab": "Tab {{file}} schließen",
+    "copyAbsolutePath": "Absoluten Pfad kopieren",
+    "copyRelativePath": "Relativen Pfad kopieren",
+    "openInExternal": "In externer Anwendung öffnen",
+    "pathCopied": "Pfad in die Zwischenablage kopiert",
+    "fileTree": "Dateien",
+    "showFileTree": "Dateibaum anzeigen",
+    "hideFileTree": "Dateibaum ausblenden",
+    "noProjectFiles": "Keine Projektdateien gefunden",
     "discardTitle": "Nicht gespeicherte Änderungen verwerfen?",
     "discard": "Verwerfen",
     "discardMessage": "Ihre nicht gespeicherten Dateiänderungen gehen verloren.",
     "title": "Editor"
   },
   "contextFiles": {
+    "dropFilesNotSupportedInBrowser": "Das Ablegen lokaler Dateien wird im Browser-Modus nicht unterstützt. Füge Dateien hinzu, indem du ihren Pfad eingibst.",
     "renamedFrom": "Umbenannt von {{path}}",
     "workspaceTitle": "Arbeitsbereich",
     "statusStale": "Out of date: kept from an earlier run because the last update failed.",
@@ -1432,6 +1530,8 @@
     "largeDiffMessage": "Diese Datei hat {{count}} geänderte Zeilen - das Laden des vollständigen Diffs kann langsam sein.",
     "largeDiffLoad": "Diff laden",
     "commentsPanel": "Änderungsanfragen",
+    "filesPanel": "Dateien",
+    "viewFiles": "Dateien anzeigen",
     "noComments": "Noch keine Änderungsanfragen. Klicken Sie im Diff-Viewer auf eine Zeile, um eine hinzuzufügen.",
     "editComment": "Bearbeiten",
     "removeComment": "Entfernen",
@@ -1493,7 +1593,8 @@
     "all": "Alle",
     "oauth": {
       "connect": "Verbinden",
-      "reopen": "Erneut öffnen",
+      "reopen": "Anmeldung erneut öffnen",
+      "startOver": "Von vorne beginnen",
       "connected": "Mit OAuth verbunden",
       "disconnect": "Trennen",
       "authorizing": "Schließen Sie die Authentifizierung im geöffneten Browserfenster ab.",
@@ -1544,7 +1645,10 @@
     "contextCompactingThresholdOff": "Aus",
     "contextCompactingThresholdTooltip": "Wenn die Token-Nutzung diesen Schwellenwert überschreitet, wird die Konversation automatisch komprimiert, um Platz zu sparen.",
     "contextWindowNotSet": "Für dieses Modell ist kein Kontextfenster festgelegt, daher funktioniert die automatische Komprimierung nicht. Sie können den Wert des Kontextfensters manuell in der Modellbibliothek festlegen.",
-    "thresholdTokens": "Schwellenwert-Token"
+    "thresholdTokens": "Schwellenwert-Token",
+    "compactConversation": "Konversation komprimieren",
+    "compact": "Komprimieren",
+    "smartCompact": "Smart-Komprimierung"
   },
   "commandOutput": {
     "command": "Befehl"
@@ -1559,6 +1663,9 @@
     "cacheReadTokens": "Cache-Lese-Token"
   },
   "compaction": {
+    "smartResult": "Intelligent komprimiert (Stufe {{level}}): ~{{before}} → ~{{after}} Tokens (~{{saved}} eingespart).",
+    "smartTargetMissed": "Auch nach einem Versuch mit der höchsten Stufe liegt der Wert über dem Grenzwert von {{threshold}} Tokens.",
+    "smartHeadroomMissed": "Innerhalb des Komprimierungsgrenzwerts, aber auch nach der höchsten Stufe noch über dem Ziel von {{target}} Tokens.",
     "fileEdited": "Datei bearbeitet (Kontext komprimiert)"
   },
   "thinkingAnswer": {
@@ -1584,7 +1691,7 @@
       "createTask": "Aufgabe erstellen",
       "createSubtask": "Unteraufgabe erstellen",
       "deleteTask": "Aufgabe löschen",
-      "runPrompt": "Prompt auf Aufgabe ausführen",
+      "runPrompt": "Aufgabe ausführen",
       "searchTask": "Aufgabe durchsuchen:",
       "inTask": "in",
       "searchTaskNoMatches": "Keine Übereinstimmungen gefunden.",
@@ -1757,7 +1864,7 @@
     "oldValue": "Alter Wert",
     "newValue": "Neuer Wert",
     "error": "Fehler: {{message}}",
-    "reportIssue": "Bitte melden Sie ein Problem unter https://github.com/hotovo/aider-desk/issues.",
+    "reportIssue": "Bitte melden Sie ein Problem unter https://github.com/magiksoft/aider-desk/issues.",
     "sideBySide": "Seite an Seite",
     "unified": "Vereinheitlicht",
     "compact": "Kompakt",
@@ -1774,35 +1881,33 @@
     "voiceUnavailable": "Mikrofonzugriff nicht verfügbar. Die MediaDevices-API des Browsers wird in diesem Kontext nicht unterstützt. Verwenden Sie HTTPS oder localhost.",
     "savePrompt": "Prompt speichern",
     "saveError": "Prompt konnte nicht gespeichert werden: {{error}}",
-    "autonomyManual": "Manuell",
     "autonomyManualTooltip": "Manueller Modus: Jede Werkzeugausführung und jeder Plan erfordert Ihre ausdrückliche Genehmigung, bevor fortgefahren wird. Am besten für unbekannte Codebasen oder riskante Vorgänge.",
-    "autonomyGuided": "Geführt",
     "autonomyGuidedTooltip": "Geführter Modus: Der Agent plant, bevor er handelt, und wartet auf Ihre Genehmigung, bevor Änderungen ausgeführt werden. Werkzeugausführungen werden automatisch genehmigt. Am besten für die alltägliche Entwicklung.",
-    "autonomyAutonomous": "Automatisch",
     "autonomyAutonomousTooltip": "Autonomer Modus: Der Agent plant und führt ohne Unterbrechung aus, bis die Aufgabe abgeschlossen ist. Am besten für vertrauenswürdige Aufgaben, bei denen Sie wegtreten möchten.",
     "autonomyLockTooltip": "Durch das Sperren wird der aktuelle Autonomiemodus für neu erstellte Aufgaben beibehalten",
     "placeholders": {
-      "0": "Aktualisiere die Klasse UserValidator, um eine Validierung des E-Mail-Formats hinzuzufügen...",
-      "1": "Behebe das Speicherleck in DataProcessor.processBatch(), indem ... geschlossen wird...",
-      "2": "Füge Fehlerbehandlung zu PaymentService.chargeCard() mit geeigneter ... hinzu",
-      "3": "Erstelle eine React-Komponente UserProfileCard mit Props-Interface...",
-      "4": "Optimiere die SQL-Abfrage in UserRepository.findByEmail(), indem ... hinzugefügt wird...",
-      "5": "Füge Unit-Tests für AuthController.login() mit Jest und ... hinzu",
-      "6": "Implementiere die fehlende Methode handleResize() in ChartComponent...",
-      "7": "Aktualisiere package.json, um die TypeScript-Abhängigkeit hinzuzufügen und ... zu konfigurieren",
-      "8": "Füge Eingabevalidierung zur handleSubmit-Funktion von ContactForm hinzu...",
-      "9": "Behebe den Fehler in calculateTotal(), bei dem Dezimalwerte ... werden",
-      "10": "Füge Logging zur API-Middleware mit Winston für Anfrage... hinzu",
-      "11": "Erstelle ein Dockerfile für eine Node.js-Anwendung mit mehrstufigem...",
-      "12": "Füge Rate-Limiting-Middleware zum Endpunkt /api/users mit ... hinzu",
-      "13": "Implementiere die fehlende Funktion deleteTodo() in TodoService...",
-      "14": "Füge TypeScript-Interfaces für API-Antwortobjekte in ... hinzu",
-      "15": "Behebe das CSS-Problem, bei dem das mobile Menü nicht angezeigt wird...",
-      "16": "Füge Umgebungsvariablen-Validierung mit dotenv und ... hinzu",
-      "17": "Erstelle eine Datenbankmigration, um die Spalte 'last_login' zu ... hinzuzufügen",
-      "18": "Füge Fehlergrenzen zur React-App hinzu, um Komponenten... abzufangen",
-      "19": "Implementiere die Paginierungslogik in fetchProducts von ProductList..."
+      "0": "Behebe den fehlgeschlagenen Test in auth.service.spec.ts und erkläre die Ursache...",
+      "1": "Prüfe meinen letzten Commit auf Fehler und schlage Verbesserungen vor...",
+      "2": "/handoff implementiere die Unit-Tests",
+      "3": "/compact merke dir unbedingt den aktualisierten Authentifizierungsfluss",
+      "4": "Untersuche diesen Stack-Trace, finde die Ursache und behebe sie...",
+      "5": "/skill:code-review-excellence letzter Commit",
+      "6": "/create-agent erstelle einen neuen Agenten, der Code-Reviews durchführt",
+      "7": "/create-extension ich möchte eine Extension in diesem Projekt, die...",
+      "8": "/create-extension lass uns den folgenden Workflow für meinen Anwendungsfall bauen: ...",
+      "9": "Füge src/api schreibgeschützt zum Kontext hinzu und analysiere den Authentifizierungsfluss...",
+      "10": "Baue einen benutzerdefinierten Befehl, der beim Speichern lintet und automatisch korrigiert...",
+      "11": "Implementiere den Dunkelmodus mit Erkennung der Systemeinstellung...",
+      "12": "Aktualisiere die Abhängigkeiten auf die neueste Version und behebe Breaking Changes...",
+      "13": "Füge Rate-Limiting-Middleware zu /api/users hinzu...",
+      "14": "Hänge einen Screenshot an und baue diese UI als React-Komponente nach...",
+      "15": "Schreibe eine Migration, die die Spalte last_login zur Tabelle users hinzufügt...",
+      "16": "Optimiere die langsame Abfrage in findByEmail und füge einen Index hinzu...",
+      "17": "Richte einen GitHub-Actions-Workflow für Typecheck und Tests ein...",
+      "18": "Generiere JSDoc für die öffentliche API in src/services/...",
+      "19": "Behebe den CORS-Fehler beim API-Aufruf aus dem Frontend..."
     },
+    "chatPlaceholder": "Antworten, verfeinern oder eine Folgeanfrage in die Warteschlange stellen...",
     "questionPlaceholder": "...oder etwas anderes vorschlagen",
     "queueTitle": "In Warteschlange stehende Prompts",
     "queuedPrompt": "In Warteschlange",
@@ -1977,6 +2082,7 @@
       "costBreakdown": "Kostenaufschlüsselung",
       "messageBreakdown": "Nachrichtenaufschlüsselung",
       "modelUsageDistribution": "Modellnutzungsverteilung",
+      "modelCostDistribution": "Modellkostenverteilung",
       "inputTokens": "Eingabe-Token",
       "outputTokens": "Ausgabe-Token",
       "noData": "Keine Daten für den ausgewählten Zeitraum verfügbar",
@@ -2013,6 +2119,10 @@
     "copyOutput": "Terminal-Ausgabe in den Prompt kopieren",
     "minimize": "Terminal minimieren",
     "addTerminal": "Neues Terminal hinzufügen"
+  },
+  "projectTabs": {
+    "confirmCloseTitle": "Projekt schließen",
+    "confirmCloseMessage": "Möchten Sie \"{{project}}\" wirklich schließen?"
   },
   "contextMenu": {
     "copy": "Kopieren",
@@ -2244,6 +2354,9 @@
     "caCertPathPlaceholder": "/path/to/ca.pem"
   },
   "git": {
+    "conflictsDescription": "In den folgenden Dateien wurden Konflikte erkannt. Löse sie manuell oder mit Unterstützung des KI-Agenten.",
+    "smartCheckout": "Intelligenter Checkout",
+    "smartCheckoutMessage": "Deine lokalen Änderungen verhindern den Wechsel zu {{branch}}. Der intelligente Checkout sichert Änderungen an versionierten und unversionierten Dateien in einem Stash, wechselt den Branch und wendet sie erneut an. Einige Änderungen sind danach möglicherweise nicht mehr vorgemerkt. Konflikte kannst du im Zielbranch lösen.",
     "askpass": {
       "passwordTitle": "Git-Authentifizierung",
       "usernameTitle": "Git-Benutzername",
@@ -2314,6 +2427,7 @@
     "behindCommits_other": "{{count}} Commits zurück",
     "recentBranches": "Zuletzt",
     "checkoutBranch": "'{{branch}}' auschecken",
+    "copyBranchName": "Branch-Namen kopieren",
     "newBranchFrom": "Neuer Zweig von '{{branch}}'...",
     "createWorktreeFrom": "Worktree von '{{branch}}' erstellen",
     "mergeBranchInto": "'{{branch}}' in '{{current}}' zusammenführen",

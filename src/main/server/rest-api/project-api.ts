@@ -4,6 +4,7 @@ import { CreateTaskParams, TaskDataSchema, ModeDefinition, QueuedPromptData } fr
 
 import { BaseApi } from './base-api';
 import { PatchProjectSettingsSchema, pickKeysPresentInBody } from './patch-utils';
+import { TaskOperationSchema, TaskOperations } from './task-operations';
 
 import { EventsHandler } from '@/events-handler';
 
@@ -37,6 +38,10 @@ const ClearContextSchema = z.object({
 const UndoContextChangeSchema = z.object({
   projectDir: z.string().min(1, 'Project directory is required'),
   taskId: z.string().min(1, 'Task id is required'),
+  checkpointId: z
+    .string()
+    .regex(/^context\.pre-compaction\.\d+\.json$/)
+    .optional(),
 });
 
 const AnswerQuestionSchema = z.object({
@@ -192,9 +197,7 @@ const RunCommandSchema = z.object({
   command: z.string().min(1, 'Command is required'),
 });
 
-const InitProjectRulesFileSchema = z.object({
-  projectDir: z.string().min(1, 'Project directory is required'),
-  taskId: z.string().min(1, 'Task id is required'),
+const InitProjectRulesFileSchema = TaskOperationSchema.extend({
   args: z.string().optional(),
 });
 
@@ -228,6 +231,10 @@ const LoadTaskSchema = z.object({
 
 const ListTasksSchema = z.object({
   projectDir: z.string().min(1, 'Project directory is required'),
+  includeArchived: z
+    .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
+    .optional()
+    .default(true),
 });
 
 const DeleteTaskSchema = z.object({
@@ -244,6 +251,10 @@ const ForkTaskSchema = z.object({
   projectDir: z.string().min(1, 'Project directory is required'),
   taskId: z.string().min(1, 'Task id is required'),
   messageId: z.string().min(1, 'Message id is required'),
+});
+
+const ForkTaskFromCheckpointSchema = UndoContextChangeSchema.extend({
+  checkpointId: z.string().regex(/^context\.pre-compaction\.\d+\.json$/),
 });
 
 const GetTaskContextDataSchema = z.object({
@@ -274,16 +285,12 @@ const RemoveMessagesUpToSchema = z.object({
   messageId: z.string().min(1, 'Message id is required'),
 });
 
-const CompactConversationSchema = z.object({
-  projectDir: z.string().min(1, 'Project directory is required'),
-  taskId: z.string().min(1, 'Task id is required'),
+const CompactConversationSchema = TaskOperationSchema.extend({
   mode: z.string().min(1, 'Mode is required'),
   customInstructions: z.string().optional(),
 });
 
-const HandoffConversationSchema = z.object({
-  projectDir: z.string().min(1, 'Project directory is required'),
-  taskId: z.string().min(1, 'Task id is required'),
+const HandoffConversationSchema = TaskOperationSchema.extend({
   focus: z.string().optional(),
 });
 
@@ -437,6 +444,7 @@ const CheckoutGitBranchSchema = z.object({
   branch: z.string().min(1, 'Branch name is required'),
   createTracking: z.boolean().optional(),
   takeOver: z.boolean().optional(),
+  smartCheckout: z.boolean().optional(),
 });
 
 const DeleteGitBranchSchema = z.object({
@@ -483,10 +491,7 @@ const GitPushSchema = z.object({
   pushToBase: z.boolean().optional(),
 });
 
-const ResolveGitErrorSchema = z.object({
-  projectDir: z.string().min(1, 'Project directory is required'),
-  taskId: z.string().min(1, 'Task id is required'),
-});
+const ResolveGitErrorSchema = TaskOperationSchema.extend({});
 
 const WorktreeStatusSchema = z.object({
   projectDir: z.string().min(1, 'Project directory is required'),
@@ -540,8 +545,11 @@ const DeleteRepositoryMappingSchema = z.object({
 const RenameWorktreeBranchSchema = RenameGitBranchSchema;
 
 export class ProjectApi extends BaseApi {
+  private readonly taskOperations: TaskOperations;
+
   constructor(private readonly eventsHandler: EventsHandler) {
     super();
+    this.taskOperations = new TaskOperations(eventsHandler);
   }
 
   registerRoutes(router: Router): void {
@@ -730,8 +738,12 @@ export class ProjectApi extends BaseApi {
         }
 
         const { projectDir, taskId, args } = parsed;
-        await this.eventsHandler.initProjectRulesFile(projectDir, taskId, args);
-        res.status(200).json({ message: 'Project rules file initialized' });
+        await this.taskOperations.execute(
+          res,
+          parsed,
+          () => this.eventsHandler.initProjectRulesFile(projectDir, taskId, args),
+          'Project rules file initialized',
+        );
       }),
     );
 
@@ -868,8 +880,8 @@ export class ProjectApi extends BaseApi {
           return;
         }
 
-        const { projectDir } = parsed;
-        const tasks = await this.eventsHandler.getTasks(projectDir);
+        const { projectDir, includeArchived } = parsed;
+        const tasks = await this.eventsHandler.getTasks(projectDir, includeArchived);
         res.status(200).json(tasks);
       }),
     );
@@ -883,8 +895,8 @@ export class ProjectApi extends BaseApi {
           return;
         }
 
-        const { projectDir } = parsed;
-        const tasks = await this.eventsHandler.reloadTasks(projectDir);
+        const { projectDir, includeArchived } = parsed;
+        const tasks = await this.eventsHandler.reloadTasks(projectDir, includeArchived);
         res.status(200).json(tasks);
       }),
     );
@@ -930,6 +942,19 @@ export class ProjectApi extends BaseApi {
 
         const { projectDir, taskId, messageId } = parsed;
         const forkedTask = await this.eventsHandler.forkTask(projectDir, taskId, messageId);
+        res.status(200).json(forkedTask);
+      }),
+    );
+
+    router.post(
+      '/project/tasks/fork-from-checkpoint',
+      this.handleRequest(async (req, res) => {
+        const parsed = this.validateRequest(ForkTaskFromCheckpointSchema, req.body, res);
+        if (!parsed) {
+          return;
+        }
+        const { projectDir, taskId, checkpointId } = parsed;
+        const forkedTask = await this.eventsHandler.forkTaskFromCheckpoint(projectDir, taskId, checkpointId);
         res.status(200).json(forkedTask);
       }),
     );
@@ -1061,8 +1086,12 @@ export class ProjectApi extends BaseApi {
         }
 
         const { projectDir, taskId, mode, customInstructions } = parsed;
-        await this.eventsHandler.compactConversation(projectDir, taskId, mode, customInstructions);
-        res.status(200).json({ message: 'Conversation compacted' });
+        await this.taskOperations.execute(
+          res,
+          parsed,
+          () => this.eventsHandler.compactConversation(projectDir, taskId, mode, customInstructions),
+          'Conversation compacted',
+        );
       }),
     );
 
@@ -1106,7 +1135,7 @@ export class ProjectApi extends BaseApi {
         }
 
         const { projectDir, taskId } = parsed;
-        const undone = await this.eventsHandler.undoContextChange(projectDir, taskId);
+        const undone = await this.eventsHandler.undoContextChange(projectDir, taskId, parsed.checkpointId);
         res.status(200).json({ undone });
       }),
     );
@@ -1121,8 +1150,7 @@ export class ProjectApi extends BaseApi {
         }
 
         const { projectDir, taskId, focus } = parsed;
-        await this.eventsHandler.handoffConversation(projectDir, taskId, focus);
-        res.status(200).json({ message: 'Conversation handed off' });
+        await this.taskOperations.execute(res, parsed, () => this.eventsHandler.handoffConversation(projectDir, taskId, focus), 'Conversation handed off');
       }),
     );
 
@@ -1275,6 +1303,19 @@ export class ProjectApi extends BaseApi {
       }),
     );
 
+    router.post(
+      '/project/read-image',
+      this.handleRequest(async (req, res) => {
+        const parsed = this.validateRequest(ReadFileSchema, req.body, res);
+        if (!parsed) {
+          return;
+        }
+        const { projectDir, taskId, filePath } = parsed;
+        const content = await this.eventsHandler.readImage(projectDir, taskId, filePath);
+        res.status(200).json({ content });
+      }),
+    );
+
     // Read file
     router.post(
       '/project/read-file',
@@ -1420,9 +1461,9 @@ export class ProjectApi extends BaseApi {
           return;
         }
 
-        const { projectDir, taskId, branch, createTracking, takeOver } = parsed;
-        await this.eventsHandler.checkoutGitBranch(projectDir, taskId, branch, createTracking, takeOver);
-        res.status(200).json({ message: 'Branch checked out' });
+        const { projectDir, taskId, branch, createTracking, takeOver, smartCheckout } = parsed;
+        const result = await this.eventsHandler.checkoutGitBranch(projectDir, taskId, branch, createTracking, takeOver, smartCheckout);
+        res.status(200).json(result);
       }),
     );
 
@@ -1710,8 +1751,7 @@ export class ProjectApi extends BaseApi {
         }
 
         const { projectDir, taskId } = parsed;
-        await this.eventsHandler.resolveGitErrorWithAgent(projectDir, taskId);
-        res.status(200).json({ message: 'Git error resolution started' });
+        await this.taskOperations.execute(res, parsed, () => this.eventsHandler.resolveGitErrorWithAgent(projectDir, taskId), 'Git error resolution started');
       }),
     );
 
@@ -1830,6 +1870,7 @@ export class ProjectApi extends BaseApi {
         }
 
         const { projectDir, ...settings } = parsed;
+        // Only apply keys explicitly provided in the request body: Zod can supply defaults for omitted keys.
         const updatedSettings = await this.eventsHandler.patchProjectSettings(projectDir, pickKeysPresentInBody(settings, req.body));
         res.status(200).json(updatedSettings);
       }),

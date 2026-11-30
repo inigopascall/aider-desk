@@ -20,6 +20,8 @@ type Props = {
   className?: string;
   models: Model[];
   selectedModelId?: string | null;
+  resolvedModelId?: string;
+  selectionHint?: string;
   onChange: (model: Model | null) => void;
   preferredModelIds: string[];
   removePreferredModel?: (modelId: string) => void;
@@ -27,6 +29,7 @@ type Props = {
   popupPlacement?: 'top' | 'bottom';
   labelOnNull?: string;
   labelOnNullProviderId?: string;
+  selectedLabelOnNull?: string;
   usePortal?: boolean;
   disabled?: boolean;
 };
@@ -37,6 +40,8 @@ export const ModelSelector = forwardRef<ModelSelectorRef, Props>(
       className,
       models,
       selectedModelId,
+      resolvedModelId,
+      selectionHint,
       onChange,
       preferredModelIds,
       removePreferredModel,
@@ -44,6 +49,7 @@ export const ModelSelector = forwardRef<ModelSelectorRef, Props>(
       popupPlacement = 'bottom',
       labelOnNull,
       labelOnNullProviderId,
+      selectedLabelOnNull,
       usePortal = false,
       disabled = false,
     },
@@ -60,7 +66,7 @@ export const ModelSelector = forwardRef<ModelSelectorRef, Props>(
       const provider = providers.find((p) => p.id === providerId);
       return provider?.name || t(`providers.${providerId}`);
     };
-    const [selectedProviderId, selectedModel] = extractProviderModel(optimisticSelectedModelId || '');
+    const [selectedProviderId, selectedModel] = extractProviderModel(optimisticSelectedModelId || resolvedModelId || '');
     const selectedProviderName = selectedProviderId ? getProviderName(selectedProviderId) : '';
     const defaultProviderName = labelOnNullProviderId ? getProviderName(labelOnNullProviderId) : '';
 
@@ -261,13 +267,13 @@ export const ModelSelector = forwardRef<ModelSelectorRef, Props>(
             className,
           )}
         >
-          {optimisticSelectedModelId === null ? (
+          {optimisticSelectedModelId === null && !resolvedModelId ? (
             defaultProviderName ? (
               <div className="flex items-end">
                 <div className="flex flex-col items-start flex-1 min-w-0 gap-0.5">
                   <div className="text-2xs text-text-muted leading-none">{defaultProviderName}</div>
                   <div className="flex items-center gap-1 text-text-muted">
-                    <div className="text-2xs font-medium truncate leading-tight">{labelOnNull ?? ''}</div>
+                    <div className="text-2xs font-medium truncate leading-tight">{selectedLabelOnNull ?? labelOnNull ?? ''}</div>
                     <MdKeyboardArrowUp className="w-3 h-3 ml-1 flex-shrink-0 transform rotate-180" />
                   </div>
                 </div>
@@ -275,7 +281,7 @@ export const ModelSelector = forwardRef<ModelSelectorRef, Props>(
             ) : (
               <div className="flex items-end">
                 <div className="flex items-start justify-between flex-1 min-w-0 gap-0.5">
-                  <div className="text-2xs text-text-muted leading-tight truncate">{labelOnNull ?? ''}</div>
+                  <div className="text-2xs text-text-muted leading-tight truncate">{selectedLabelOnNull ?? labelOnNull ?? ''}</div>
                   <MdKeyboardArrowUp className="w-3 h-3 ml-1 flex-shrink-0 transform rotate-180" />
                 </div>
               </div>
@@ -286,6 +292,7 @@ export const ModelSelector = forwardRef<ModelSelectorRef, Props>(
                 <div className="text-2xs text-text-muted leading-none">{selectedProviderName}</div>
                 <div className="flex items-center gap-1">
                   <div className="text-2xs font-medium truncate leading-tight">{selectedModel}</div>
+                  {selectionHint && <span className="text-2xs text-text-muted whitespace-nowrap">{selectionHint}</span>}
                   <MdKeyboardArrowUp className="w-3 h-3 ml-1 flex-shrink-0 transform rotate-180" />
                 </div>
               </div>

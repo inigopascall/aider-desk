@@ -1,9 +1,21 @@
-import { TaskData, TokensInfoData, WorkflowLogData } from './common';
+import { LogAction, TaskData, TokensInfoData, WorkflowLogData } from './common';
 import { PromptContext, UsageReportData, Group } from './context';
 
 export interface Message {
   id: string;
-  type: 'user' | 'response' | 'loading' | 'reflected-message' | 'command-output' | 'log' | 'workflow-run' | 'tokens-info' | 'tool' | 'group' | 'task-info' | 'assistant-group';
+  type:
+    | 'user'
+    | 'response'
+    | 'loading'
+    | 'reflected-message'
+    | 'command-output'
+    | 'log'
+    | 'workflow-run'
+    | 'tokens-info'
+    | 'tool'
+    | 'group'
+    | 'task-info'
+    | 'assistant-group';
   content: string;
   promptContext?: PromptContext;
   timestamp?: number;
@@ -29,8 +41,9 @@ export interface ReflectedMessage extends Message {
 
 export interface LogMessage extends Message {
   type: 'log';
+  persistent?: boolean;
   level: 'info' | 'warning' | 'error';
-  actionIds?: string[];
+  actions?: LogAction[];
 }
 
 export interface WorkflowRunMessage extends Message {
@@ -49,7 +62,7 @@ export const isWorkflowRunMessage = (message: Message): message is WorkflowRunMe
 
 export interface LoadingMessage extends Message {
   type: 'loading';
-  actionIds?: string[];
+  actions?: LogAction[];
 }
 
 export interface CommandOutputMessage extends Message {
@@ -126,7 +139,7 @@ export const isTaskInfoMessage = (message: Message): message is TaskInfoMessage 
 
 export interface AssistantGroupMessage extends Message {
   type: 'assistant-group';
-  responseMessage: ResponseMessage;
+  responseMessage?: ResponseMessage;
   toolMessages: ToolMessage[];
 }
 

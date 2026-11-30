@@ -119,11 +119,22 @@ export class ConnectorManager {
           time: socket.handshake.time,
           address: socket.handshake.address,
         },
+        origin: socket.handshake.headers.origin,
+        transport: socket.handshake.query.transport,
+        pid: socket.handshake.query.pid,
+      });
+
+      socket.conn.on('upgrade', (transport) => {
+        logger.info('Socket.IO transport upgraded', { socketId: socket.id, transport: transport.name });
       });
 
       socket.on('message', (message) => this.processMessage(socket, message));
       socket.on('log', (message) => {
         if (this.isReadonlyMode && socket.data.clientRole !== 'connector') {
+          logger.warn('Forcing socket disconnect: log event from non-connector client in readonly mode', {
+            socketId: socket.id,
+            address: socket.handshake?.address,
+          });
           socket.disconnect(true);
           return;
         }
@@ -136,6 +147,7 @@ export class ConnectorManager {
           baseDir: connector?.baseDir,
           reason,
           socketId: socket.id,
+          transport: socket.conn?.transport?.name,
         });
         this.eventManager.unsubscribe(socket);
         if (connector) {
@@ -160,6 +172,13 @@ export class ConnectorManager {
           const project = this.projectManager.getOpenProject(message.projectDir);
           const validEventTypes = message.eventTypes.every((eventType) => readonlyEventTypes.has(eventType));
           if (!project || project.baseDir !== message.projectDir || !validEventTypes) {
+            logger.warn('Forcing socket disconnect: invalid readonly subscribe message', {
+              socketId: socket.id,
+              address: socket.handshake?.address,
+              projectFound: !!project,
+              baseDirMatch: project ? project.baseDir === message.projectDir : undefined,
+              invalidEventTypes: validEventTypes ? undefined : message.eventTypes.filter((eventType) => !readonlyEventTypes.has(eventType)),
+            });
             socket.disconnect(true);
             return;
           }
@@ -176,6 +195,11 @@ export class ConnectorManager {
           this.eventManager.unsubscribe(socket);
           return;
         }
+        logger.warn('Forcing socket disconnect: unsupported message from readonly client', {
+          socketId: socket.id,
+          address: socket.handshake?.address,
+          action: isReadonlyUnsubscribeEventsMessage(message) ? undefined : (message as { action?: string }).action,
+        });
         socket.disconnect(true);
         return;
       }
@@ -361,7 +385,11 @@ export class ConnectorManager {
           .getTask(connector.taskId)
           ?.addRoleContextMessage(message.role, message.content, message.usageReport);
       } else if (isSubscribeEventsMessage(message)) {
-        logger.info('Subscribing to events', { eventTypes: message.eventTypes, baseDirs: message.baseDirs });
+        logger.info('Subscribing to events', {
+          socketId: socket.id,
+          eventTypes: message.eventTypes,
+          baseDirs: message.baseDirs,
+        });
         this.eventManager.subscribe(socket, {
           eventTypes: message.eventTypes,
           baseDirs: message.baseDirs,
@@ -383,6 +411,10 @@ export class ConnectorManager {
 
   private processLogMessage = (socket: Socket, message: LogMessage) => {
     if (this.isReadonlyMode && socket.data.clientRole !== 'connector') {
+      logger.warn('Forcing socket disconnect: log message from non-connector client in readonly mode', {
+        socketId: socket.id,
+        address: socket.handshake?.address,
+      });
       socket.disconnect(true);
       return;
     }

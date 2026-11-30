@@ -1,5 +1,6 @@
 export { AnthropicIcon } from './AnthropicIcon';
 export { AnthropicCompatibleIcon } from './AnthropicCompatibleIcon';
+export { AtlasCloudIcon } from './AtlasCloudIcon';
 export { AzureIcon } from './AzureIcon';
 export { BedrockIcon } from './BedrockIcon';
 export { ClinePassIcon } from './ClinePassIcon';
@@ -21,6 +22,7 @@ export { OpenAiIcon } from './OpenAiIcon';
 export { OpenAiCompatibleIcon } from './OpenAiCompatibleIcon';
 export { OpenCodeIcon } from './OpenCodeIcon';
 export { OpenCodeGoIcon } from './OpenCodeGoIcon';
+export { OpenLlmIcon } from './OpenLlmIcon';
 export { OpenRouterIcon } from './OpenRouterIcon';
 export { RequestyIcon } from './RequestyIcon';
 export { SyntheticIcon } from './SyntheticIcon';

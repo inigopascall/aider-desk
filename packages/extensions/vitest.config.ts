@@ -13,7 +13,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@aiderdesk/extensions': resolve(__dirname, 'extensions.d.ts'),
+      '@aiderdesk/extensions': resolve(__dirname, 'src/runtime.ts'),
+      '@aiderdesk/tree-sitter-utils': resolve(__dirname, '../tree-sitter-utils/src/index.ts'),
     },
   },
 });

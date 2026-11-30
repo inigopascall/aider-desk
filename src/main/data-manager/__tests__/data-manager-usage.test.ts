@@ -13,7 +13,8 @@ vi.mock('@/logger', () => ({
   },
 }));
 
-vi.mock('@/constants', () => ({
+vi.mock('@/constants', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/constants')>()),
   DB_FILE_PATH: ':memory:',
 }));
 

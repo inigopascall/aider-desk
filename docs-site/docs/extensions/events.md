@@ -293,30 +293,69 @@ interface AgentFinishedEvent {
 ```
 
 ### AgentStepFinishedEvent
-Called after each agent step completes. For streaming AI SDK providers, AiderDesk finalizes the step after consuming its `finish-step` event so queued deltas cannot append to already-finalized messages. This is not a direct timing alias for the SDK callback.
+Called after each agent step completes or fails with a model/stream error. For streaming AI SDK providers, AiderDesk finalizes completed steps after consuming the `finish-step` event so queued deltas cannot append to already-finalized messages. Return `continue` to force or stop the next iteration and/or `modelId` (`provider-profile-id/model-id`) to switch models for subsequent steps within the current run.
 
 ```typescript
 interface AgentStepFinishedEvent {
   readonly mode: Mode;
   readonly agentProfile: AgentProfile;
+  readonly providerId: string;
+  readonly model: string;
   readonly currentResponseId: string;
-  readonly stepResult: AgentStepResult;
-  finishReason: 'stop' | 'length' | 'content-filter' | 'tool-calls' | 'error' | 'other' | 'unknown';
+  readonly iterationCount: number;
+  readonly retryCount: number;
+  readonly stepResult?: AgentStepResult;
+  readonly error?: unknown;
+  readonly hasOutput?: boolean;
+  readonly hasToolCalls?: boolean;
+  finishReason: 'stop' | 'length' | 'content-filter' | 'tool-calls' | 'error' | 'other' | 'interrupted';
   responseMessages: ContextMessage[];
+  continue?: boolean;
+  modelId?: string;
 }
 ```
 
 ---
 
-## Message Optimization Events
+## Message Preparation Events
+
+### TransformMessagesEvent
+Dispatched after default context transformations (Aider UI payload stripping, subagent reduction). `originalMessages` includes reminders; transformations are not reapplied.
+
+```typescript
+interface TransformMessagesEvent {
+  readonly originalMessages: ContextMessage[];
+  transformedMessages: ContextMessage[];
+}
+```
 
 ### OptimizeMessagesEvent
-Called when messages are being optimized. Use to modify or filter the optimized messages.
+Dispatched after default optional optimizations. `originalMessages` is the transformation stage's output (not raw stored context); returning it as `optimizedMessages` bypasses default optimizations. Use `onTransformMessages` to customize Aider/subagent representation.
 
 ```typescript
 interface OptimizeMessagesEvent {
   readonly originalMessages: ContextMessage[];
   optimizedMessages: ContextMessage[];
+}
+```
+
+### ApplyCacheControlEvent
+Final message-preparation hook, after provider compatibility and default cache annotation; runs even without a cache policy. Set cache markers in `providerOptions` on messages or content parts; return `originalMessages` as `messages` to disable default annotation.
+
+```typescript
+interface ApplyCacheControlEvent {
+  readonly originalMessages: ContextMessage[];
+  readonly cacheControl?: CacheControl;
+  messages: ContextMessage[];
+}
+```
+
+The `cacheControl` payload uses the extension `CacheControl` type:
+
+```typescript
+interface CacheControl {
+  providerOptions: Record<string, Record<string, JSONValue>>;
+  placement?: 'message' | 'message-part';
 }
 ```
 

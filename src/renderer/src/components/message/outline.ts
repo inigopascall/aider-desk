@@ -167,7 +167,18 @@ export const buildOutline = (processedMessages: Message[], t: TranslateFn): Outl
 
     if (isAssistantGroupMessage(message)) {
       const assistantGroup = message as AssistantGroupMessage;
-      addItem(assistantGroup.id, scrollTargetId, 'assistant-group', responseTitle(assistantGroup.responseMessage), depth, bookmarkable);
+      addItem(
+        assistantGroup.id,
+        scrollTargetId,
+        'assistant-group',
+        assistantGroup.responseMessage
+          ? responseTitle(assistantGroup.responseMessage)
+          : assistantGroup.toolMessages[0]
+            ? deriveToolTitle(assistantGroup.toolMessages[0])
+            : '',
+        depth,
+        bookmarkable,
+      );
       assistantGroup.toolMessages.forEach((toolMessage) => addMessage(toolMessage, assistantGroup.id, 1, false));
       return;
     }

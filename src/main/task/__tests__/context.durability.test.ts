@@ -22,7 +22,10 @@ it('replaces and persists context without cancelling the active execution, but e
     deleteAgentExecution: (_project: string, _task: string, id: string) => {
       rows.delete(id);
     },
+    touchAgentExecutions: vi.fn(),
+    getAgentHeartbeatAt: vi.fn(() => new Map()),
   };
+
   const manager = new DurabilityManager(storage, '/project', 'task');
   manager.begin({ promptContext: { id: 'main' }, profile: createMockAgentProfile(), mode: 'agent', contextMessages: [], contextFiles: [] });
   manager.beginStep('main', 'step');
@@ -68,6 +71,7 @@ describe('summary execution identity', () => {
     const loadMessages = vi.fn(async () => undefined);
     const fake = {
       task: { state: 'in-progress' },
+      store: { getSettings: () => ({ taskSettings: {} }) },
       project: { baseDir: '/project' },
       updateContextInfo: vi.fn(async () => undefined),
       saveTask: vi.fn(async () => undefined),
@@ -75,9 +79,16 @@ describe('summary execution identity', () => {
       addLogMessage: vi.fn(),
       agent: { runAgent },
       promptsManager: { getCompactConversationPrompt: vi.fn(async () => 'Summarize') },
-      contextManager: { setContextMessages: vi.fn(), loadMessages, backupContext: vi.fn(async () => undefined) },
+      contextManager: {
+        setContextMessages: vi.fn(),
+        loadMessages,
+        getContextMessages: vi.fn(async () => [user]),
+        save: vi.fn(),
+        backupContext: vi.fn(async () => 'context.pre-compaction.001.json'),
+      },
       runNextQueuedPrompt: vi.fn(async () => undefined),
     };
+    Object.setPrototypeOf(fake, Task.prototype);
     await Task.prototype.compactConversation.call(fake as unknown as Task, 'agent', undefined, profile, [user], { id: 'main' }, undefined, false);
     expect(runAgent).toHaveBeenCalledOnce();
     expect(runAgent.mock.calls[0][4]?.id).not.toBe('main');
@@ -95,7 +106,10 @@ it.each(['smart', 'summary'])('keeps manual %s compaction durable and undoable w
     deleteAgentExecution: (_project: string, _task: string, id: string) => {
       rows.delete(id);
     },
+    touchAgentExecutions: vi.fn(),
+    getAgentHeartbeatAt: vi.fn(() => new Map()),
   };
+
   const profile = createMockAgentProfile();
   const manager = new DurabilityManager(storage, '/project', 'task');
   const original: import('@common/types').ContextMessage[] = [
@@ -107,6 +121,7 @@ it.each(['smart', 'summary'])('keeps manual %s compaction durable and undoable w
   const task = {
     taskId: 'task',
     task: { state: 'interrupted' },
+    store: { getSettings: () => ({ taskSettings: {} }) },
     project: { baseDir: '/project' },
     getProjectDir: () => '/project',
     durabilityManager: manager,
@@ -127,11 +142,12 @@ it.each(['smart', 'summary'])('keeps manual %s compaction durable and undoable w
     smartCompactionLevel: 1,
     lastSmartCompactionMessageCount: 0,
   };
+  Object.setPrototypeOf(task, Task.prototype);
   const context = new ContextManager(task as unknown as Task, 'task', original);
   task.contextManager = context;
   vi.spyOn(context, 'getContextMessages').mockImplementation(async () => context['messages']);
   vi.spyOn(context, 'save').mockResolvedValue(undefined);
-  vi.spyOn(context, 'backupContext').mockResolvedValue(undefined);
+  vi.spyOn(context, 'backupContext').mockResolvedValue('context.pre-compaction.001.json');
   vi.spyOn(context, 'getContextMessagesData').mockReturnValue([]);
   vi.spyOn(context, 'toConnectorMessages').mockReturnValue([]);
   const compact = vi.spyOn(compaction, 'smartCompactMessages').mockResolvedValue([{ id: 'smart-summary', role: 'assistant', content: 'NEW_SUMMARY' }]);

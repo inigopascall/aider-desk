@@ -1,4 +1,23 @@
 {
+  "fileLink": {
+    "downloadTitle": "파일 다운로드",
+    "downloadPrompt": "이 파일을 다운로드하시겠습니까?",
+    "download": "다운로드",
+    "copyPath": "파일 경로 복사",
+    "openError": "파일을 열 수 없습니다. 파일이 없거나 접근할 수 없습니다.",
+    "downloadError": "파일을 다운로드할 수 없습니다. 파일이 없거나 접근할 수 없습니다.",
+    "copyError": "파일 경로를 복사할 수 없습니다.",
+    "readonly": "읽기 전용 모드에서는 파일을 다운로드할 수 없습니다. 파일 경로를 복사할 수 있습니다."
+  },
+  "splitButton": {
+    "moreActions": "추가 작업"
+  },
+  "startup": {
+    "downloading": "애플리케이션 다운로드 중…",
+    "starting": "애플리케이션 시작 중…",
+    "error": "AiderDesk를 불러올 수 없습니다. 연결을 확인하고 다시 시도하세요.",
+    "retry": "다시 시도"
+  },
   "projectTrust": {
     "title": "이 프로젝트를 신뢰하시겠습니까?",
     "warning": "이 프로젝트에는 에이전트, MCP 서버 또는 확장 기능이 포함되어 있습니다. 사용자 권한으로 악성 코드를 실행하거나, 파일과 인증 정보에 접근하거나, 외부 서비스로 데이터를 전송할 수 있습니다.",
@@ -72,6 +91,11 @@
     "gitBranches": "Git 브랜치 표시"
   },
   "common": {
+    "forkBeforeCompaction": "압축 전 상태로 분기",
+    "restoreContextFailed": "이 압축 지점을 복원할 수 없습니다. 백업이 없거나 읽을 수 없습니다.",
+    "autonomyManual": "수동",
+    "autonomyGuided": "가이드",
+    "autonomyAutonomous": "자동",
     "settings": "설정",
     "cancel": "취소",
     "save": "저장",
@@ -190,6 +214,10 @@
         "3": "Aider와 마찬가지로 .env 및 .aider.conf.yaml 파일도 읽습니다"
       },
       "configureLater": "이 작업은 나중에 설정에서도 할 수 있습니다.",
+      "modelTitle": "Aider 모델 선택",
+      "modelDescription": "새 Aider 작업에서 기본으로 사용할 메인 모델을 선택하세요. 자동은 구성된 공급자의 사용 가능한 모델을 선택합니다. 나중에 설정 → Aider에서 기본값을 변경할 수 있습니다.",
+      "advancedSettings": "고급 설정 (선택 사항)",
+      "noModels": "아직 사용 가능한 모델이 없습니다. 이전 단계로 돌아가 공급자를 연결하거나, 자동으로 계속한 뒤 나중에 설정에서 공급자를 구성하세요.",
       "fineTuneTitle": "Aider 세부 조정 (선택 사항)",
       "fineTuneDescription": "고급 사용자는 추가 Aider 설정과 환경 변수를 구성할 수 있습니다. 이 단계는 완전히 선택 사항이며 건너뛰어도 안전합니다.",
       "fineTuneNote": "참고: 이 설정은 Aider의 동작을 사용자 지정하려는 고급 사용자를 위한 것입니다. 대부분의 사용자는 이 단계를 건너뛰고 필요할 때 설정에서 나중에 구성해도 됩니다.",
@@ -287,7 +315,12 @@
     "pasteServerAs": "서버를 다음 형식으로 붙여넣으세요:\n\n{{example}}\n\n또는\n\n{{exampleNoParent}}\n\n또는\n\n{{exampleBare}}",
     "invalidConfig": "잘못된 구성입니다",
     "emptyConfig": "구성은 비워둘 수 없습니다",
-    "configHint": "여러 서버 구성이 포함된 JSON 객체를 붙여넣으면 한 번에 여러 서버를 추가할 수 있습니다.\n\n현재 프로젝트 디렉터리를 참조하려면 env와 args에서 ${projectDir}를 사용할 수 있습니다.",
+    "configHint": "여러 서버 구성이 포함된 JSON 객체를 붙여넣으면 한 번에 여러 서버를 추가할 수 있습니다.\n\n현재 프로젝트 디렉터리를 참조하려면 env와 args에서 ${projectDir}를 사용할 수 있습니다.\n\n선택적인 \"scope\" 속성은 커넥터 공유 방식을 제어합니다 (\"project\", \"task\", 또는 \"global\").",
+    "additionalProperties": "추가 속성",
+    "scopeDescription": "서버 프로세스 공유 방식을 제어합니다:",
+    "scopeProject": "project (커맨드 서버의 기본값) — 프로젝트의 작업과 워크트리에서 하나의 프로세스를 공유합니다",
+    "scopeTask": "task — 작업/워크트리마다 별도의 프로세스를 실행합니다 (작업 디렉터리에 의존하는 서버에 사용)",
+    "scopeGlobal": "global (원격 url 서버의 기본값) — 모든 프로젝트에서 하나의 프로세스를 공유합니다",
     "viewExamples": "예시 보기"
   },
   "model": {
@@ -313,6 +346,21 @@
     "apiKey": "API 키"
   },
   "modelLibrary": {
+    "modalities": {
+      "label": "모달리티",
+      "input": "입력",
+      "inputTooltip": "모델이 입력으로 이해할 수 있는 모달리티입니다.",
+      "output": "출력",
+      "outputTooltip": "모델이 출력으로 생성할 수 있는 모달리티입니다.",
+      "text": "텍스트",
+      "image": "이미지",
+      "audio": "오디오",
+      "video": "비디오",
+      "pdf": "PDF",
+      "unknown": "알 수 없는 모달리티",
+      "unknownTooltip": "모델 기능을 알 수 없습니다. 첨부 파일 검증을 건너뜁니다.",
+      "description": "이미지 입력은 시각적 이해를 의미하며 이미지 생성이 아닙니다. 메타데이터가 없으면 모달리티가 선택되지 않으며 첨부 파일 검증을 건너뜁니다. 선택을 변경하면 모델별 기능으로 저장되며, 다른 설정을 변경해도 이를 재정의하지 않습니다. 빈 선택은 지원하는 모달리티가 없음을 명시합니다."
+    },
     "enableVoiceControl": "음성 제어 사용",
     "enableVoiceControlOnlyOneInfo": "한 번에 하나의 공급자만 사용할 수 있습니다.",
     "voiceControl": "음성 제어",
@@ -393,6 +441,8 @@
     },
     "disableStreaming": "스트리밍 비활성화",
     "disableStreamingInfo": "응답 스트리밍을 비활성화합니다. 공급자 또는 모델이 스트리밍 응답을 지원하지 않을 때 사용하세요.",
+    "requireStreaming": "스트리밍 필수",
+    "requireStreamingInfo": "백그라운드 생성을 포함한 모든 요청에 스트리밍을 사용합니다. 비스트리밍 요청을 거부하는 모델에 사용하세요.",
     "disableToolCallStreaming": "도구 호출 스트리밍 비활성화",
     "disableToolCallStreamingInfo": "도구 호출 입력의 스트리밍을 비활성화합니다. 도구 호출은 여전히 실행되지만 인수가 점진적으로 표시되지 않습니다.",
     "trackTokenUsage": "토큰 사용량 추적",
@@ -521,6 +571,16 @@
     "getApiKeyLink": "LLM API 키 받기",
     "apiKey": "API 키"
   },
+  "atlasCloud": {
+    "getApiKeyLink": "Atlas Cloud API 키 받기",
+    "apiKey": "API 키"
+  },
+  "openLlm": {
+    "docsLink": "OpenLLM 설정 가이드",
+    "baseUrl": "기본 URL",
+    "apiKey": "API 키",
+    "apiKeyHint": "API 키를 비워 두면 로그인된 로컬 데몬을 사용합니다. 클라우드를 사용하려면 API 키와 함께 https://www.openllm.sh/v1 을 사용하세요."
+  },
   "zaiPlan": {
     "getApiKeyLink": "Z.AI API 키 받기",
     "apiKey": "API 키",
@@ -571,6 +631,7 @@
     "lmstudio": "LM Studio",
     "litellm": "LiteLLM",
     "llmapi": "LLM API",
+    "atlascloud": "Atlas Cloud",
     "minimax": "MiniMax",
     "mistral": "Mistral",
     "neuralwatt": "Neuralwatt",
@@ -578,6 +639,7 @@
     "openai": "OpenAI",
     "opencode": "OpenCode ZEN",
     "opencode-go": "OpenCode Go",
+    "openllm": "OpenLLM",
     "openai-compatible": "OpenAI 호환",
     "openrouter": "OpenRouter",
     "requesty": "Requesty",
@@ -689,6 +751,20 @@
       "search": {
         "placeholder": "확장 검색..."
       },
+      "filters": "필터",
+      "noReadme": "이 확장에 사용할 수 있는 README가 없습니다.",
+      "source": {
+        "allSources": "모든 소스",
+        "official": "공식",
+        "community": "커뮤니티",
+        "custom": "사용자 지정"
+      },
+      "sources": {
+        "title": "소스 관리",
+        "manage": "소스 관리",
+        "addRepository": "저장소 추가",
+        "locked": "잠김"
+      },
       "capabilities": {
         "all": "전체"
       },
@@ -706,8 +782,6 @@
       },
       "by": "제작자",
       "enabled": "사용",
-      "active": "활성",
-      "disabled": "비활성",
       "projectSpecific": "프로젝트",
       "totalInstalls": "총 설치 수",
       "hasDependencies": "종속성 있음",
@@ -749,7 +823,9 @@
       "expandReadme": "README 펼치기",
       "collapseReadme": "README 접기",
       "reload": "다시 불러오기",
-      "reloading": "다시 불러오는 중..."
+      "reloading": "다시 불러오는 중...",
+      "active": "활성",
+      "disabled": "비활성"
     },
     "hotkeys": {
       "projectHotkeys": "프로젝트",
@@ -778,7 +854,16 @@
       "noShortcut": "설정된 단축키 없음",
       "recordShortcutDescription": "아래의 기록 버튼을 누른 다음 단축키로 사용할 키 조합을 누르세요.",
       "pressKeysToRecord": "기록할 키를 누르세요...",
-      "openEditor": "에디터 열기"
+      "openEditor": "에디터 열기",
+      "enterHotkey": "단축키 입력...",
+      "hotkeyFormat": "단축키 형식:",
+      "modKey": "Cmd(Mac) 또는 Ctrl(Windows/Linux)에는 'mod'를 사용하세요",
+      "multipleKeys": "여러 키 조합은 쉼표로 구분하세요",
+      "examples": "예시: 'mod+w', 'ctrl+shift+t', 'alt+1,meta+1'",
+      "clickToRecord": "클릭하여 기록",
+      "recording": "키를 누르세요...",
+      "startRecording": "기록 시작",
+      "stopRecording": "기록 중지"
     },
     "gui": "모양",
     "voice": {
@@ -864,6 +949,10 @@
       "commitMessageModel": "커밋 메시지",
       "commitMessageModelTooltip": "커밋 메시지를 생성하는 데 사용되는 모델",
       "inheritModel": "상속",
+      "compactionModel": "압축 모델",
+      "handoffModel": "인계 모델",
+      "useCurrentTaskModel": "작업의 현재 모델 사용",
+      "contextModelTooltip": "에이전트 모드에서 수동 및 자동 압축 또는 인계에 사용할 모델입니다. 각 유형의 선택은 별도로 저장됩니다. 다른 모델은 대화의 컨텍스트 크기를 지원해야 하며 캐시된 입력을 재사용하지 못할 수 있습니다.",
       "defaultWorkingMode": "기본 작업 모드",
       "defaultWorkingModeTooltip": "새 작업의 기본 작업 모드입니다. 로컬은 프로젝트 디렉터리에서 직접 작업하고, 워크트리는 격리된 git 워크트리를 사용합니다."
     },
@@ -1014,7 +1103,9 @@
         "osName": "호스트 운영 체제 이름",
         "projectGitRootDirectory": "작업이 워크트리를 사용하는 경우 프로젝트 git 루트, 그 외에는 비어 있음",
         "taskId": "이 작업의 고유 ID"
-      }
+      },
+      "includeRepoMap": "저장소 맵 포함",
+      "includeRepoMapTooltip": "Aider의 저장소 맵을 에이전트의 컨텍스트에 포함합니다. 에이전트가 프로젝트 구조를 이해하는 데 도움이 되지만 토큰 사용량이 늘어납니다."
     },
     "aider": {
       "options": "옵션",
@@ -1028,11 +1119,23 @@
       "envVarsDocumentation": "환경 변수는 다음 문서를 확인하세요",
       "context": "컨텍스트",
       "addRuleFiles": "프로젝트의 <file>.aider-desk/rules</file> 디렉터리에 있는 규칙 파일을 읽기 전용 파일로 추가합니다.",
-      "confirmBeforeEdit": "파일 편집 전 확인"
+      "confirmBeforeEdit": "파일 편집 전 확인",
+      "models": "모델",
+      "auto": "자동",
+      "inherited": "상속됨",
+      "automaticModel": "자동 선택",
+      "inheritMainModel": "기본 모델에서 상속",
+      "globalSettings": "전역",
+      "additionalOptions": "추가 Aider 옵션",
+      "addRuleFilesLabel": "프로젝트 규칙 파일 포함",
+      "projectEnvironmentHint": "프로젝트 키는 일치하는 전역 환경 변수를 재정의합니다. 다른 전역 키는 계속 사용할 수 있습니다."
     },
     "common": {
       "showSecrets": "비밀 값 표시",
-      "learnMore": "더 알아보기"
+      "learnMore": "더 알아보기",
+      "scopeGlobal": "전역",
+      "previousContext": "이전 컨텍스트",
+      "nextContext": "다음 컨텍스트"
     },
     "notificationsEnabled": "알림 사용",
     "zoom": "확대/축소 수준",
@@ -1217,6 +1320,8 @@
         "all": "전체",
         "loading": "메모리를 불러오는 중...",
         "empty": "메모리가 없습니다.",
+        "search": "검색",
+        "searchPlaceholder": "내용으로 메모리 필터링...",
         "delete": "삭제",
         "deleteAllForProject": "프로젝트의 모든 메모리 삭제",
         "deleteDialogTitle": "메모리 삭제",
@@ -1265,6 +1370,10 @@
       "turn": "{{number}}번째 대화",
       "userPrompt": "내 프롬프트",
       "assistantReply": "마지막 답변",
+      "info": "정보",
+      "warning": "경고",
+      "error": "오류",
+      "goToLog": "{{label}} 로그 메시지로 이동",
       "emptyPreview": "텍스트 미리보기 없음",
       "goToMessage": "{{number}}번째 대화의 {{label}}(으)로 이동"
     },
@@ -1300,7 +1409,7 @@
     "appCrash": {
       "title": "문제가 발생했습니다",
       "message": "예기치 않은 오류가 발생하여 애플리케이션을 계속 진행할 수 없습니다.",
-      "reportIssue": "<a>https://github.com/hotovo/aider-desk/issues</a>에 이슈를 등록해 주시면 감사하겠습니다.",
+      "reportIssue": "<a>https://github.com/magiksoft/aider-desk/issues</a>에 이슈를 등록해 주시면 감사하겠습니다.",
       "reload": "새로고침",
       "details": "오류 세부 정보",
       "copy": "복사",
@@ -1345,7 +1454,8 @@
   "addFileDialog": {
     "title": "컨텍스트 파일 추가",
     "browse": "파일 찾아보기",
-    "readOnly": "읽기 전용"
+    "readOnly": "읽기 전용",
+    "dropFilesNotSupportedInBrowser": "브라우저 모드에서는 로컬 파일 드롭이 지원되지 않습니다. 대신 경로를 입력하여 파일을 추가하세요."
   },
   "fileFinder": {
     "addPathTooltip": "경로 추가",
@@ -1378,12 +1488,21 @@
     "saveAllTooltip": "열려 있는 모든 파일 저장",
     "savedAll": "{{count}}개 파일 저장됨",
     "closeTab": "탭 닫기 {{file}}",
+    "copyAbsolutePath": "절대 경로 복사",
+    "copyRelativePath": "상대 경로 복사",
+    "openInExternal": "외부 애플리케이션에서 열기",
+    "pathCopied": "경로가 클립보드에 복사되었습니다",
+    "fileTree": "파일",
+    "showFileTree": "파일 트리 표시",
+    "hideFileTree": "파일 트리 숨기기",
+    "noProjectFiles": "프로젝트 파일을 찾을 수 없습니다",
     "discardTitle": "저장되지 않은 변경 사항을 취소하시겠습니까?",
     "discard": "취소",
     "discardMessage": "저장되지 않은 파일 변경 사항이 손실됩니다.",
     "title": "에디터"
   },
   "contextFiles": {
+    "dropFilesNotSupportedInBrowser": "브라우저 모드에서는 로컬 파일 드롭이 지원되지 않습니다. 대신 경로를 입력하여 파일을 추가하세요.",
     "renamedFrom": "{{path}}에서 이름 변경됨",
     "workspaceTitle": "워크스페이스",
     "repositoryMappingFile": "저장소 매핑 파일",
@@ -1487,6 +1606,8 @@
     "group": "그룹 {{hash}}",
     "updatedFilesWindowTitle": "업데이트된 파일 - {{name}}",
     "commentsPanel": "변경 요청",
+    "filesPanel": "파일",
+    "viewFiles": "파일 보기",
     "noComments": "아직 변경 요청이 없습니다. Diff 뷰어에서 줄을 클릭하여 추가하세요.",
     "editComment": "편집",
     "removeComment": "제거",
@@ -1505,7 +1626,12 @@
         "hint": "팁: Aider 도구를 사용하거나 프롬프트에 파일 내용을 포함하고 싶을 때 여기에 파일을 추가하세요.",
         "includeContextFiles": "에이전트 설정에서 '컨텍스트 파일 포함'이 활성화되어 있으면 파일 내용이 프롬프트에 직접 포함되어 즉시 사용할 수 있습니다."
       }
-    }
+    },
+    "rules": "규칙 파일",
+    "disableRuleFile": "규칙 파일 비활성화",
+    "enableRuleFile": "규칙 파일 활성화",
+    "disableAllRuleFiles": "폴더의 모든 규칙 파일 비활성화",
+    "enableAllRuleFiles": "폴더의 모든 규칙 파일 활성화"
   },
   "modelSelector": {
     "mainModel": "메인 모델",
@@ -1547,7 +1673,8 @@
     "tools": "도구",
     "oauth": {
       "connect": "연결",
-      "reopen": "다시 열기",
+      "reopen": "로그인 다시 열기",
+      "startOver": "처음부터 다시 시작",
       "connected": "OAuth로 연결됨",
       "disconnect": "연결 끊기",
       "authorizing": "열린 브라우저 창에서 인증을 완료하세요.",
@@ -1623,7 +1750,10 @@
       "segmentTokens": "구간 합계: {{tokens}}",
       "scaledNote": "구간 크기는 추정치이며 보고된 총량에 맞게 조정됩니다.",
       "noBreakdown": "아직 세부 정보가 없습니다"
-    }
+    },
+    "compactConversation": "대화 압축",
+    "compact": "압축",
+    "smartCompact": "스마트 압축"
   },
   "commandOutput": {
     "command": "명령"
@@ -1638,6 +1768,9 @@
     "cacheReadTokens": "캐시 읽기 토큰"
   },
   "compaction": {
+    "smartResult": "{{level}}단계 스마트 압축: 약 {{before}} → {{after}} 토큰 (약 {{saved}} 토큰 절약).",
+    "smartTargetMissed": "최대 단계를 시도한 후에도 {{threshold}} 토큰 임계값을 초과합니다.",
+    "smartHeadroomMissed": "압축 임계값 이내지만, 최대 단계를 시도한 후에도 목표인 {{target}} 토큰을 초과합니다.",
     "fileEdited": "파일이 편집됨 (컨텍스트 압축됨)"
   },
   "thinkingAnswer": {
@@ -1667,7 +1800,7 @@
       "createTask": "작업 생성",
       "createSubtask": "하위 작업 생성",
       "deleteTask": "작업 삭제",
-      "runPrompt": "작업에서 프롬프트 실행",
+      "runPrompt": "작업 실행",
       "searchTask": "작업 검색:",
       "inTask": "위치:",
       "searchTaskNoMatches": "일치하는 항목이 없습니다.",
@@ -1841,7 +1974,7 @@
     "oldValue": "이전 값",
     "newValue": "새 값",
     "error": "오류: {{message}}",
-    "reportIssue": "https://github.com/hotovo/aider-desk/issues에서 문제를 보고해 주세요.",
+    "reportIssue": "https://github.com/magiksoft/aider-desk/issues에서 문제를 보고해 주세요.",
     "sideBySide": "나란히 보기",
     "unified": "통합 보기",
     "compact": "간략히",
@@ -1858,35 +1991,33 @@
     "voiceUnavailable": "마이크에 접근할 수 없습니다. 이 컨텍스트에서는 브라우저의 MediaDevices API가 지원되지 않습니다. HTTPS 또는 localhost를 사용하세요.",
     "savePrompt": "프롬프트 저장",
     "saveError": "프롬프트를 저장하지 못했습니다: {{error}}",
-    "autonomyManual": "수동",
     "autonomyManualTooltip": "수동 모드: 진행하기 전에 모든 도구 실행과 계획에 명시적인 승인이 필요합니다. 익숙하지 않은 코드베이스나 위험한 작업에 적합합니다.",
-    "autonomyGuided": "가이드",
     "autonomyGuidedTooltip": "가이드 모드: 에이전트가 실행 전에 계획을 세우고 변경 사항을 실행하기 전에 사용자의 승인을 기다립니다. 도구 실행은 자동으로 승인됩니다. 일상적인 개발에 적합합니다.",
-    "autonomyAutonomous": "자동",
     "autonomyAutonomousTooltip": "자율 모드: 에이전트가 작업이 완료될 때까지 중단 없이 계획하고 실행합니다. 신뢰할 수 있는 작업에서 자리를 비우고 싶을 때 적합합니다.",
     "autonomyLockTooltip": "잠그면 새로 생성되는 작업에 대해서도 현재 자율성 모드가 유지됩니다",
     "placeholders": {
-      "0": "이메일 형식 검증을 추가하도록 UserValidator 클래스 업데이트...",
-      "1": "DataProcessor.processBatch()에서 닫기를 통해 메모리 누수 수정...",
-      "2": "PaymentService.chargeCard()에 적절한 오류 처리 추가...",
-      "3": "props 인터페이스를 가진 React 컴포넌트 UserProfileCard 생성...",
-      "4": "인덱스를 추가하여 UserRepository.findByEmail()의 SQL 쿼리 최적화...",
-      "5": "Jest를 사용하여 AuthController.login()에 대한 단위 테스트 추가...",
-      "6": "ChartComponent에서 누락된 handleResize() 메서드 구현...",
-      "7": "TypeScript 종속성을 추가하고 구성하도록 package.json 업데이트...",
-      "8": "ContactForm의 handleSubmit 함수에 입력 검증 추가...",
-      "9": "calculateTotal()에서 소수점 값이 잘못 처리되는 버그 수정...",
-      "10": "요청 로깅을 위해 Winston을 사용하여 API 미들웨어에 로깅 추가...",
-      "11": "멀티 스테이지 빌드를 사용하는 Node.js 애플리케이션용 Dockerfile 생성...",
-      "12": "/api/users 엔드포인트에 속도 제한 미들웨어 추가...",
-      "13": "TodoService에서 누락된 deleteTodo() 함수 구현...",
-      "14": "다음의 API 응답 객체에 대한 TypeScript 인터페이스 추가...",
-      "15": "모바일 메뉴가 표시되지 않는 CSS 문제 수정...",
-      "16": "dotenv를 사용한 환경 변수 검증 추가...",
-      "17": "'last_login' 열을 추가하는 데이터베이스 마이그레이션 생성...",
-      "18": "컴포넌트 오류를 잡기 위해 React 앱에 오류 경계 추가...",
-      "19": "ProductList의 fetchProducts에 페이지네이션 로직 구현..."
+      "0": "auth.service.spec.ts에서 실패하는 테스트를 수정하고 근본 원인 설명...",
+      "1": "마지막 커밋에서 버그를 검토하고 개선 사항 제안...",
+      "2": "/handoff 단위 테스트 구현",
+      "3": "/compact 업데이트된 인증 흐름을 꼭 기억해 주세요",
+      "4": "이 스택 트레이스를 조사하여 근본 원인을 찾고 수정하세요...",
+      "5": "/skill:code-review-excellence 마지막 커밋",
+      "6": "/create-agent 코드 리뷰를 수행할 새 에이전트 생성",
+      "7": "/create-extension 이 프로젝트에 다음 기능을 하는 확장 프로그램을 만들고 싶습니다...",
+      "8": "/create-extension 제 사용 사례를 위한 다음 워크플로를 만들어 봅시다:...",
+      "9": "src/api를 읽기 전용으로 컨텍스트에 추가하고 인증 흐름 분석...",
+      "10": "저장 시 lint를 실행하고 자동 수정하는 커스텀 명령어 만들기...",
+      "11": "시스템 기본 설정을 감지하는 다크 모드 구현...",
+      "12": "의존성을 최신 버전으로 업데이트하고 호환성 문제 수정...",
+      "13": "/api/users에 속도 제한 미들웨어 추가...",
+      "14": "스크린샷을 첨부하고 이 UI를 React 컴포넌트로 재현...",
+      "15": "users 테이블에 last_login 열을 추가하는 마이그레이션 작성...",
+      "16": "findByEmail의 느린 쿼리를 최적화하고 인덱스 추가...",
+      "17": "타입 검사와 테스트를 위한 GitHub Actions 워크플로 설정...",
+      "18": "src/services/의 공개 API에 대한 JSDoc 생성...",
+      "19": "프런트엔드에서 API 호출 시 발생하는 CORS 오류 수정..."
     },
+    "chatPlaceholder": "회신하거나 다듬거나 후속 작업을 대기열에 추가하세요...",
     "questionPlaceholder": "...또는 다른 것을 제안하세요",
     "queueTitle": "대기 중인 프롬프트",
     "queuedPrompt": "대기 중",
@@ -1914,7 +2045,12 @@
     "resizeEditor": "드래그하여 프롬프트 편집기 크기 조절, 더블클릭하여 초기화",
     "restoreEditorSize": "편집기 크기 복원",
     "expandEditor": "편집기 펼치기",
-    "pastedImage": "붙여넣은 이미지 {{index}}"
+    "pastedImage": "붙여넣은 이미지 {{index}}",
+    "autonomyManual": "수동",
+    "autonomyGuided": "가이드",
+    "autonomyAutonomous": "자동",
+    "savePromptDescription": "실행하지 않고 프롬프트 저장",
+    "handoffError": "핸드오프 실패: {{error}}"
   },
   "agentProfiles": {
     "title": "에이전트",
@@ -1930,7 +2066,8 @@
     "model": "모델",
     "selectProfile": "선택...",
     "useAsProjectDefault": "프로젝트 기본값으로 사용",
-    "loadError": "에이전트 프로필을 로드하지 못했습니다: {{filePath}}. 파일이 수정될 때까지 이전에 로드된 버전이 계속 사용됩니다. {{message}}"
+    "loadError": "에이전트 프로필을 로드하지 못했습니다: {{filePath}}. 파일이 수정될 때까지 이전에 로드된 버전이 계속 사용됩니다. {{message}}",
+    "infoTooltip": "에이전트는 AI가 작업에 사용할 모델과 도구를 결정합니다 — 에이전트를 전환하거나 하나를 프로젝트 기본값으로 설정하세요. AI에게 직접 새 에이전트 프로필 생성을 요청할 수도 있습니다."
   },
   "projectBar": {
     "editFormatTooltip": "코드 편집에 사용되는 형식입니다. 변경하면 모델이 예상대로 동작하지 않을 수 있습니다.",
@@ -2064,6 +2201,7 @@
       "costBreakdown": "비용 분석",
       "messageBreakdown": "메시지 분석",
       "modelUsageDistribution": "모델 사용 분포",
+      "modelCostDistribution": "모델별 비용 분포",
       "inputTokens": "입력 토큰",
       "outputTokens": "출력 토큰",
       "noData": "선택한 기간에 사용 가능한 데이터가 없습니다",
@@ -2100,6 +2238,10 @@
     "copyOutput": "터미널 출력을 프롬프트로 복사",
     "minimize": "터미널 최소화",
     "addTerminal": "새 터미널 추가"
+  },
+  "projectTabs": {
+    "confirmCloseTitle": "프로젝트 닫기",
+    "confirmCloseMessage": "\"{{project}}\"을(를) 닫으시겠습니까?"
   },
   "contextMenu": {
     "copy": "복사",
@@ -2162,7 +2304,9 @@
     "highlightTask": "작업 강조",
     "removeHighlight": "강조 제거",
     "dropToRoot": "여기에 놓으면 최상위 수준으로 이동합니다",
-    "dropToSubtask": "하위 작업으로 만들기"
+    "dropToSubtask": "하위 작업으로 만들기",
+    "search": "작업 검색",
+    "searchPlaceholder": "작업 검색..."
   },
   "taskInfo": {
     "createdAt": "생성일",
@@ -2192,6 +2336,9 @@
     "TODO": "할 일"
   },
   "git": {
+    "conflictsDescription": "다음 파일에서 충돌이 감지되었습니다. 직접 해결하거나 AI 에이전트의 도움을 받으세요.",
+    "smartCheckout": "스마트 체크아웃",
+    "smartCheckoutMessage": "로컬 변경 사항으로 인해 {{branch}} 브랜치로 전환할 수 없습니다. 스마트 체크아웃은 추적 및 미추적 파일의 변경 사항을 임시로 스태시에 저장하고 브랜치를 전환한 뒤 다시 적용합니다. 일부 변경 사항은 스테이징이 해제될 수 있습니다. 충돌이 발생하면 대상 브랜치에서 해결할 수 있습니다.",
     "askpass": {
       "passwordTitle": "Git 인증",
       "usernameTitle": "Git 사용자 이름",
@@ -2262,6 +2409,7 @@
     "behindCommits_other": "{{count}}개 커밋 뒤처짐",
     "recentBranches": "최근",
     "checkoutBranch": "'{{branch}}' 체크아웃",
+    "copyBranchName": "브랜치 이름 복사",
     "newBranchFrom": "'{{branch}}'에서 새 브랜치...",
     "createWorktreeFrom": "'{{branch}}'에서 워크트리 생성",
     "mergeBranchInto": "'{{branch}}' 브랜치를 '{{current}}'에 병합",

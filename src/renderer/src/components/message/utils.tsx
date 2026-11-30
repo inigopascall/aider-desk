@@ -1,12 +1,4 @@
 import { Fragment, ReactNode } from 'react';
-import { unified } from 'unified';
-import remarkParse from 'remark-parse';
-import remarkRehype from 'remark-rehype';
-import ReactMarkdown from 'react-markdown';
-import { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
 import {
   Group,
   AssistantGroupMessage,
@@ -22,18 +14,26 @@ import {
   QuickChat,
 } from '@common/types';
 
-import { QuickChatMark } from '../quick-chat/QuickChatMark';
-import { hastText, locatePassages, rehypeQuickChatMarks, type MarkRange } from '../quick-chat/marks';
+import { locatePassages, type MarkRange } from '../quick-chat/marks';
 
+import { CompactionEditsNoteBlock } from './CompactionEditsNoteBlock';
 import { CompactionSnippetBlock } from './CompactionSnippetBlock';
 import { CustomCommandBashBlock } from './CustomCommandBashBlock';
 import { ThinkingAnswerBlock } from './ThinkingAnswerBlock';
-
-import type { Root } from 'hast';
+import { MarkdownBlock, getMarkdownHastText } from './MarkdownBlock';
+import {
+  BLOCKQUOTE_REGEX,
+  FOOTNOTE_REGEX,
+  INDENTED_LINE_REGEX,
+  LINK_REFERENCE_DEFINITION_REGEX,
+  LIST_ITEM_REGEX,
+  splitMarkdownBlocks,
+} from './markdown-blocks';
 
 import { CodeBlock } from '@/components/common/CodeBlock';
-import { MermaidDiagram } from '@/components/common/MermaidDiagram';
 import { CodeInline } from '@/components/common/CodeInline';
+
+export { MARKDOWN_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from './MarkdownBlock';
 
 export const formatName = (name: string): string => {
   return name
@@ -53,88 +53,76 @@ const ALL_FENCES = [
   ['<sourcecode>', '</sourcecode>'],
 ] as const;
 
-export const REMARK_PLUGINS = [remarkGfm, remarkMath];
-export const REHYPE_PLUGINS = [rehypeKatex];
-export const MARKDOWN_COMPONENTS: Components = {
-  mark: QuickChatMark,
-  h1: (props) => <h1 className="text-2xl font-bold my-4 first:mt-0 last:mb-0" {...props} />,
-  h2: (props) => <h2 className="text-xl font-bold my-3 first:mt-0 last:mb-0" {...props} />,
-  h3: (props) => <h3 className="text-lg font-bold my-2 first:mt-0 last:mb-0" {...props} />,
-  h4: (props) => <h4 className="text-base font-bold my-1 first:mt-0 last:mb-0" {...props} />,
-  h5: (props) => <h5 className="text-sm font-bold first:mt-0 last:mb-0" {...props} />,
-  h6: (props) => <h6 className="text-xs font-bold first:mt-0 last:mb-0" {...props} />,
-  p: (props) => <p className="text-xs my-2 first:mt-0 last:mb-0" {...props} />,
-  ul: (props) => <ul className="list-disc list-inside ml-2 my-1 first:mt-0 last:mb-0" {...props} />,
-  ol: (props) => <ol className="list-decimal list-inside ml-2 my-1 first:mt-0 last:mb-0" {...props} />,
-  li: (props) => <li className="my-0.5 [&>p]:inline [&>p]:my-0" {...props} />,
-  blockquote: (props) => <blockquote className="border-l-4 border-border-default pl-4 italic my-0 text-text-muted-light" {...props} />,
-  strong: (props) => <strong className="font-bold" {...props} />,
-  em: (props) => <em className="italic" {...props} />,
-  a: (props) => <a className="text-info-light hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
-  // Handle code blocks - check if it's a mermaid diagram or regular code
-  code: (props) => {
-    const { className, children } = props;
+export type AllFilesInput = string[] | ReadonlySet<string>;
 
-    // Check if this is a mermaid code block (className includes 'language-mermaid')
-    const language = className?.replace(/language-/, '') || '';
-    if (language === 'mermaid' && typeof children === 'string') {
-      return <MermaidDiagram code={children} />;
+const convertToFilesSet = (allFiles: AllFilesInput): ReadonlySet<string> => (allFiles instanceof Set ? allFiles : new Set(allFiles));
+
+const filesMatch = (a: AllFilesInput, b: AllFilesInput): boolean => {
+  if (a === b) {
+    return true;
+  }
+  if (a instanceof Set && b instanceof Set) {
+    if (a.size !== b.size) {
+      return false;
     }
-
-    // Use CodeInline for inline code elements
-    return <CodeInline {...props} />;
-  },
-  // Basic styling for preformatted blocks (e.g., indented code)
-  pre: (props) => <pre className="p-2 rounded my-2 overflow-x-auto" {...props} />,
-  // Table styling - wrapped in scrollable container for wide tables
-  table: (props) => (
-    <div className="overflow-x-auto scrollbar-thin scrollbar-track-bg-primary-light scrollbar-thumb-bg-secondary-light hover:scrollbar-thumb-bg-tertiary">
-      <table className="divide-y divide-border-default border-border-default mb-2 rounded-sm" {...props} />
-    </div>
-  ),
-  thead: (props) => <thead className="bg-bg-secondary-light" {...props} />,
-  tbody: (props) => <tbody className="bg-bg-primary-light-strong divide-y divide-border-default" {...props} />,
-  tr: (props) => <tr {...props} />,
-  th: (props) => <th className="px-5 py-2 text-left text-xs font-medium text-text-secondary uppercase tracking-wider break-words" {...props} />,
-  td: (props) => <td className="px-4 py-2 text-xs text-text-primary break-words" {...props} />,
+    for (const file of a) {
+      if (!b.has(file)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
 };
 
-export const parseMessageContent = (
-  baseDir: string,
-  content: string,
-  allFiles: string[],
-  renderMarkdown = false,
-  renderThinking = true,
-  reasoning?: string | null,
-  highlightedChats: QuickChat[] = [],
-) => {
-  // Use the reasoning property directly if available
-  if (reasoning) {
-    if (renderThinking) {
-      return (
-        <ThinkingAnswerBlock
-          thinking={reasoning}
-          answer={content}
-          baseDir={baseDir}
-          allFiles={allFiles}
-          renderMarkdown={renderMarkdown}
-          highlightedChats={highlightedChats}
-        />
-      );
-    } else {
-      return parseMessageContent(baseDir, content || reasoning, allFiles, renderMarkdown, true, undefined, content ? highlightedChats : []);
-    }
+const hasCrossBlockReferences = (content: string): boolean => LINK_REFERENCE_DEFINITION_REGEX.test(content) || FOOTNOTE_REGEX.test(content);
+
+const BLOCK_CLOSED_PROBE = 'aider-settled-block-probe';
+
+const isClosedMarkdownBlock = (block: string): boolean => splitMarkdownBlocks(`${block}\n\n${BLOCK_CLOSED_PROBE}`).length === 2;
+
+enum BoundaryKind {
+  Fresh = 'fresh',
+  Text = 'text',
+}
+
+type SettledBoundary =
+  | { kind: BoundaryKind.Fresh; offset: number; partCount: number }
+  | { kind: BoundaryKind.Text; offset: number; partCount: number; pendingBlocks: string[] };
+
+type ScanOptions = {
+  baseDir: string;
+  text: string;
+  allFilesSet: ReadonlySet<string>;
+  renderMarkdown: boolean;
+  taskId: string | undefined;
+  initialParts: ReactNode[];
+  highlightedChats: QuickChat[];
+};
+
+type MarkSegment = { text: string; apply: (ranges: MarkRange[]) => void };
+
+// Matches path-list lines ending in literal backslashes (e.g. `C:\path\`) and turns
+// them into markdown hard-break spacing so they render as real line breaks.
+const normalizeHardBreaks = (markdown: string): string => markdown.replace(/\\{1,2}[ \t]*\n/g, '  \n');
+
+type ScanResult = {
+  parts: ReactNode[];
+  lastBoundary: SettledBoundary | null;
+};
+
+const scanMessageContent = ({ baseDir, text, allFilesSet, renderMarkdown, taskId, initialParts, highlightedChats }: ScanOptions): ScanResult => {
+  const parts: ReactNode[] = [...initialParts];
+  const markSegments: MarkSegment[] = [];
+  const isMarked = renderMarkdown && highlightedChats.length > 0;
+  const lines = text.split('\n');
+  const lineOffsets: number[] = [];
+  let lineOffset = 0;
+  for (const line of lines) {
+    lineOffsets.push(lineOffset);
+    lineOffset += line.length + 1;
   }
 
-  // Fallback: check if the content matches the thinking/answer format (for legacy messages)
-  const thinkingAnswerContent = parseThinkingAnswerFormat(content, baseDir, allFiles, renderMarkdown, renderThinking, highlightedChats);
-  if (thinkingAnswerContent) {
-    return thinkingAnswerContent;
-  }
-
-  const parts: ReactNode[] = [];
-  const markSegments: { text: string; apply: (ranges: MarkRange[]) => void }[] = [];
-  const lines = content.split('\n');
   let currentText = '';
   let isInCodeBlock = false;
   let currentFence: (typeof ALL_FENCES)[number] | null = null;
@@ -142,61 +130,84 @@ export const parseMessageContent = (
   let codeContent: string[] = [];
   let currentFile: string | undefined;
   let foundClosingFence = false;
+  let lastNonBlankTextLine = '';
+  let tagOpenUnresolved = false;
+  let currentTextGeneration = 0;
+  let lastBoundary: SettledBoundary | null = null;
+  let pendingTextBoundary: { offset: number; textLength: number; partCount: number; generation: number } | null = null;
 
-  const normalizeListBlocks = (text: string): string => {
-    const lines = text.split('\n');
-    const result: string[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (/^\s*\d+\.\s/.test(line) && result.length > 0) {
-        const prev = result[result.length - 1];
-        if (prev.trim() && !/^\s*\d+\.\s/.test(prev)) {
-          result.push('');
-        }
-      }
-      result.push(line);
+  const recordFreshBoundary = (offset: number) => {
+    if (tagOpenUnresolved || currentText) {
+      return;
     }
-    return result.join('\n');
+    lastBoundary = { kind: BoundaryKind.Fresh, offset, partCount: parts.length };
+  };
+
+  const afterLineOffset = (lineIndex: number): number => Math.min(lineOffsets[lineIndex] + lines[lineIndex].length + 1, text.length);
+
+  // A blank line only terminates a settleable block when the pending text's
+  // last line cannot merge across the blank (loose list / blockquote
+  // continuations merge across blanks) and no construct is still open. The
+  // expensive validation runs once at the end of the scan; here we only track
+  // the latest cheap candidate so both cold and streaming parses stay O(N).
+  const recordTextBoundary = (lineIndex: number) => {
+    if (tagOpenUnresolved || !renderMarkdown || isInCodeBlock || !currentText) {
+      return;
+    }
+    if (
+      !lastNonBlankTextLine ||
+      LIST_ITEM_REGEX.test(lastNonBlankTextLine) ||
+      BLOCKQUOTE_REGEX.test(lastNonBlankTextLine) ||
+      INDENTED_LINE_REGEX.test(lastNonBlankTextLine)
+    ) {
+      return;
+    }
+    pendingTextBoundary = { offset: lineOffsets[lineIndex], textLength: currentText.length, partCount: parts.length, generation: currentTextGeneration };
+  };
+
+  const resolveTextBoundary = () => {
+    const candidate = pendingTextBoundary;
+    if (!candidate || candidate.generation !== currentTextGeneration) {
+      return;
+    }
+    if (lastBoundary && candidate.offset <= lastBoundary.offset) {
+      return;
+    }
+    const pendingText = normalizeHardBreaks(currentText.slice(0, candidate.textLength));
+    const pendingBlocks = splitMarkdownBlocks(pendingText);
+    const lastPendingBlock = pendingBlocks[pendingBlocks.length - 1];
+    if (!lastPendingBlock || !isClosedMarkdownBlock(lastPendingBlock)) {
+      return;
+    }
+    lastBoundary = { kind: BoundaryKind.Text, offset: candidate.offset, partCount: candidate.partCount, pendingBlocks };
   };
 
   const processTextBlock = () => {
     if (currentText.trimEnd()) {
       if (renderMarkdown) {
-        // Normalize path-list lines ending in literal backslashes (e.g. `C:\path\`)
-        // into markdown hard-break spacing so they render as real line breaks
-        // instead of visible backslash text with collapsed lines.
-        const markdownContent = currentText.replace(/\\{1,2}[ \t]*\n/g, '  \n').trimEnd();
-        const text = normalizeListBlocks(markdownContent);
-        const index = parts.length;
-        parts.push(
-          <ReactMarkdown key={index} remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
-            {text}
-          </ReactMarkdown>,
-        );
-        if (highlightedChats.length) {
-          const processor = unified().use(remarkParse).use(REMARK_PLUGINS).use(remarkRehype, { allowDangerousHtml: true }).use(REHYPE_PLUGINS);
-          const tree = processor.runSync(processor.parse(text)) as Root;
-          markSegments.push({
-            text: hastText(tree),
-            apply: (ranges) => {
-              parts[index] = (
-                <ReactMarkdown
-                  key={index}
-                  remarkPlugins={REMARK_PLUGINS}
-                  rehypePlugins={[...REHYPE_PLUGINS, [rehypeQuickChatMarks, { ranges }]]}
-                  components={MARKDOWN_COMPONENTS}
-                >
-                  {text}
-                </ReactMarkdown>
-              );
-            },
-          });
-        }
+        const text = normalizeHardBreaks(currentText).trimEnd();
+        const markdownBlocks = splitMarkdownBlocks(text);
+        const firstBlockKey = parts.length;
+        markdownBlocks.forEach((block, blockIndex) => {
+          const index = parts.length;
+          const key = `md-${firstBlockKey + blockIndex}`;
+          parts.push(<MarkdownBlock key={key} content={block} baseDir={baseDir} taskId={taskId} />);
+          if (isMarked) {
+            markSegments.push({
+              text: getMarkdownHastText(block),
+              apply: (ranges) => {
+                parts[index] = <MarkdownBlock key={key} content={block} baseDir={baseDir} taskId={taskId} ranges={ranges} />;
+              },
+            });
+          }
+        });
       } else {
         parts.push(currentText.trimEnd());
       }
       currentText = '';
     }
+    currentTextGeneration++;
+    lastNonBlankTextLine = '';
   };
 
   const processCodeBlock = () => {
@@ -241,13 +252,13 @@ export const parseMessageContent = (
     }
 
     // Check if the line is just a filepath
-    if (allFiles.includes(prevLine)) {
+    if (allFilesSet.has(prevLine)) {
       return { file: prevLine, removeLine: true };
     }
 
     // Check if line ends with a filepath
     const lastWord = prevLine.split(/\s+/).pop();
-    if (lastWord && allFiles.includes(lastWord)) {
+    if (lastWord && allFilesSet.has(lastWord)) {
       return { file: lastWord, removeLine: true };
     }
 
@@ -265,13 +276,13 @@ export const parseMessageContent = (
     }
 
     // Check if the next line is just a filepath
-    if (allFiles.includes(nextLine)) {
+    if (allFilesSet.has(nextLine)) {
       return { file: nextLine, skipLine: true };
     }
 
     // Check if the next line starts with a filepath
     const firstWord = nextLine.split(/\s+/)[0];
-    if (firstWord && allFiles.includes(firstWord)) {
+    if (firstWord && allFilesSet.has(firstWord)) {
       return { file: firstWord, skipLine: true };
     }
 
@@ -307,15 +318,44 @@ export const parseMessageContent = (
 
           // Skip to after the closing tag
           i = endIndex;
+          recordFreshBoundary(afterLineOffset(i));
           continue;
         }
+        tagOpenUnresolved = true;
       }
 
-      // Check for <file-edited> compaction placeholder tags
+      // Check for <compacted-edits> compaction note blocks
+      if (line.trim() === '<compacted-edits>') {
+        processTextBlock();
+        const filePaths: string[] = [];
+        let endIndex = -1;
+        for (let j = i + 1; j < lines.length; j++) {
+          const blockLine = lines[j].trim();
+          if (blockLine === '</compacted-edits>') {
+            endIndex = j;
+            break;
+          }
+          const match = blockLine.match(/^-\s+(.+)$/);
+          if (match) {
+            filePaths.push(match[1].trim());
+          }
+        }
+        parts.push(<CompactionEditsNoteBlock key={parts.length} filePaths={filePaths} />);
+        if (endIndex !== -1) {
+          i = endIndex;
+          recordFreshBoundary(afterLineOffset(i));
+        } else {
+          tagOpenUnresolved = true;
+        }
+        continue;
+      }
+
+      // Check for <file-edited> compaction placeholder tags (legacy format)
       const fileEditedMatch = line.match(/<file-edited\s+path="([^"]+)">/);
       if (fileEditedMatch) {
         processTextBlock();
         parts.push(<CompactionSnippetBlock key={parts.length} filePath={fileEditedMatch[1]} />);
+        recordFreshBoundary(afterLineOffset(i));
         continue;
       }
 
@@ -360,6 +400,15 @@ export const parseMessageContent = (
       }
 
       if (renderMarkdown) {
+        if (line.trim()) {
+          lastNonBlankTextLine = line;
+        } else if (i < lines.length - 1) {
+          if (currentText) {
+            recordTextBoundary(i);
+          } else {
+            recordFreshBoundary(afterLineOffset(i));
+          }
+        }
         currentText += line + '\n';
       } else {
         // Handle inline code ticks
@@ -404,11 +453,16 @@ export const parseMessageContent = (
         processCodeBlock();
         isInCodeBlock = false;
         currentFence = null;
+        recordFreshBoundary(afterLineOffset(i));
       } else {
         codeContent.push(line);
       }
     }
   }
+
+  // Resolve the deferred text-boundary candidate before the trailing flush
+  // invalidates the pending-text generation it was recorded under.
+  resolveTextBoundary();
 
   // Handle any remaining content
   if (isInCodeBlock) {
@@ -417,21 +471,156 @@ export const parseMessageContent = (
     processTextBlock();
   }
 
+  // Locate each passage once across every markdown and code segment, then give each block its own relative ranges.
   if (markSegments.length) {
     const texts = markSegments.map(({ text }) => text);
     const ranges = locatePassages(texts, highlightedChats);
     ranges.forEach((segmentRanges, index) => markSegments[index]?.apply(segmentRanges));
   }
 
-  return parts;
+  return { parts, lastBoundary };
+};
+
+const SETTLED_PREFIX_CACHE_LIMIT = 16;
+
+type SettledPrefixEntry = {
+  baseDir: string;
+  taskId: string | undefined;
+  renderMarkdown: boolean;
+  renderThinking: boolean;
+  allFiles: AllFilesInput;
+  allFilesSet: ReadonlySet<string>;
+  settledPrefix: string;
+  settledParts: ReactNode[];
+};
+
+let settledPrefixCache: SettledPrefixEntry[] = [];
+
+const findSettledEntry = (
+  baseDir: string,
+  content: string,
+  allFiles: AllFilesInput,
+  renderMarkdown: boolean,
+  renderThinking: boolean,
+  taskId: string | undefined,
+): SettledPrefixEntry | null =>
+  settledPrefixCache.find(
+    (entry) =>
+      entry.baseDir === baseDir &&
+      entry.taskId === taskId &&
+      entry.renderMarkdown === renderMarkdown &&
+      entry.renderThinking === renderThinking &&
+      filesMatch(entry.allFiles, allFiles) &&
+      content.length > entry.settledPrefix.length &&
+      content.startsWith(entry.settledPrefix),
+  ) ?? null;
+
+const buildSettledParts = (scanParts: ReactNode[], boundary: SettledBoundary, baseDir: string, taskId: string | undefined): ReactNode[] => {
+  const settledParts = scanParts.slice(0, boundary.partCount);
+  if (boundary.kind === BoundaryKind.Text) {
+    boundary.pendingBlocks.forEach((block, blockIndex) => {
+      settledParts.push(<MarkdownBlock key={`md-${boundary.partCount + blockIndex}`} content={block} baseDir={baseDir} taskId={taskId} />);
+    });
+  }
+  return settledParts;
+};
+
+export const parseMessageContent = (
+  baseDir: string,
+  content: string,
+  allFiles: AllFilesInput,
+  renderMarkdown = false,
+  renderThinking = true,
+  reasoning?: string | null,
+  taskId?: string,
+  highlightedChats: QuickChat[] = [],
+) => {
+  // Use the reasoning property directly if available
+  if (reasoning) {
+    if (renderThinking) {
+      return (
+        <ThinkingAnswerBlock
+          thinking={reasoning}
+          answer={content}
+          baseDir={baseDir}
+          allFiles={allFiles}
+          renderMarkdown={renderMarkdown}
+          taskId={taskId}
+          highlightedChats={highlightedChats}
+        />
+      );
+    } else {
+      return parseMessageContent(baseDir, content || reasoning, allFiles, renderMarkdown, renderThinking, undefined, taskId, content ? highlightedChats : []);
+    }
+  }
+
+  // Fallback: check if the content matches the thinking/answer format (for legacy messages)
+  const thinkingAnswerContent = parseThinkingAnswerFormat(content, baseDir, allFiles, renderMarkdown, renderThinking, taskId, highlightedChats);
+  if (thinkingAnswerContent) {
+    return thinkingAnswerContent;
+  }
+
+  // Marked scans bypass the settled-prefix cache so mark ranges are always located over the whole content.
+  const isMarkedScan = renderMarkdown && highlightedChats.length > 0;
+  if (isMarkedScan) {
+    return scanMessageContent({ baseDir, text: content, allFilesSet: convertToFilesSet(allFiles), renderMarkdown, taskId, initialParts: [], highlightedChats })
+      .parts;
+  }
+
+  if (!hasCrossBlockReferences(content)) {
+    const entry = findSettledEntry(baseDir, content, allFiles, renderMarkdown, renderThinking, taskId);
+    if (entry) {
+      // Append-only growth: reuse the settled parts and scan only the suffix.
+      const suffix = content.slice(entry.settledPrefix.length);
+      const scan = scanMessageContent({
+        baseDir,
+        text: suffix,
+        allFilesSet: entry.allFilesSet,
+        renderMarkdown,
+        taskId,
+        initialParts: entry.settledParts,
+        highlightedChats: [],
+      });
+      const boundary = scan.lastBoundary;
+      if (boundary) {
+        entry.settledPrefix += suffix.slice(0, boundary.offset);
+        entry.settledParts = buildSettledParts(scan.parts, boundary, baseDir, taskId);
+      }
+      settledPrefixCache = [entry, ...settledPrefixCache.filter((cached) => cached !== entry)];
+      return scan.parts;
+    }
+  }
+
+  const allFilesSet = convertToFilesSet(allFiles);
+  const scan = scanMessageContent({ baseDir, text: content, allFilesSet, renderMarkdown, taskId, initialParts: [], highlightedChats: [] });
+  if (!hasCrossBlockReferences(content)) {
+    const boundary = scan.lastBoundary;
+    if (boundary) {
+      settledPrefixCache = [
+        {
+          baseDir,
+          taskId,
+          renderMarkdown,
+          renderThinking,
+          allFiles,
+          allFilesSet,
+          settledPrefix: content.slice(0, boundary.offset),
+          settledParts: buildSettledParts(scan.parts, boundary, baseDir, taskId),
+        },
+        ...settledPrefixCache,
+      ].slice(0, SETTLED_PREFIX_CACHE_LIMIT);
+    }
+  }
+  return scan.parts;
 };
 
 export const parseThinkingAnswerFormat = (
   content: string,
   baseDir: string = '',
-  allFiles: string[] = [],
+  allFiles: AllFilesInput = [],
   renderMarkdown = false,
   renderThinking = true,
+  taskId?: string,
   highlightedChats: QuickChat[] = [],
 ): ReactNode | null => {
   // Check for the thinking section first
@@ -454,10 +643,11 @@ export const parseThinkingAnswerFormat = (
         baseDir={baseDir}
         allFiles={allFiles}
         renderMarkdown={renderMarkdown}
+        taskId={taskId}
         highlightedChats={highlightedChats}
       />
     ) : (
-      parseMessageContent(baseDir, answer || thinking, allFiles, renderMarkdown, true, undefined, answer ? highlightedChats : [])
+      parseMessageContent(baseDir, answer || thinking, allFiles, renderMarkdown, renderThinking, undefined, taskId, answer ? highlightedChats : [])
     );
   }
 
@@ -674,7 +864,9 @@ export const includeMessageProperty = (message: Message): boolean => {
     return true;
   }
   if (isAssistantGroupMessage(message)) {
-    return message.responseMessage.finished === true;
+    return message.responseMessage
+      ? message.responseMessage.finished === true
+      : message.toolMessages.length > 0 && message.toolMessages.every((toolMessage) => toolMessage.finished === true);
   }
   if (isGroupMessage(message)) {
     return message.group.finished === true;
@@ -692,7 +884,7 @@ export const includeMessageProperty = (message: Message): boolean => {
  * Rules:
  * - A ResponseMessage followed by ToolMessages forms a single group
  * - A new ResponseMessage starts a new group
- * - Orphan ToolMessages (without preceding ResponseMessage) remain standalone
+ * - Consecutive ToolMessages without a preceding ResponseMessage form a tool-only group
  * - Other message types remain standalone
  */
 export const groupAssistantMessages = (messages: Message[]): Message[] => {
@@ -717,24 +909,21 @@ export const groupAssistantMessages = (messages: Message[]): Message[] => {
   };
 
   const flushCurrentGroup = () => {
-    if (currentResponse) {
-      if (currentToolMessages.length > 0) {
-        // Create an AssistantGroupMessage
-        const assistantGroup: AssistantGroupMessage = {
-          id: nextUniqueId(currentResponse),
-          type: 'assistant-group',
-          content: '',
-          responseMessage: currentResponse,
-          toolMessages: currentToolMessages,
-        };
-        result.push(assistantGroup);
-      } else {
-        // No tool messages, just push the response as-is
-        pushWithUniqueId(currentResponse);
-      }
-      currentResponse = null;
-      currentToolMessages = [];
+    const firstMessage = currentResponse ?? currentToolMessages[0];
+    if (firstMessage && currentToolMessages.length > 0) {
+      const assistantGroup: AssistantGroupMessage = {
+        id: nextUniqueId(firstMessage),
+        type: 'assistant-group',
+        content: '',
+        responseMessage: currentResponse ?? undefined,
+        toolMessages: currentToolMessages,
+      };
+      result.push(assistantGroup);
+    } else if (currentResponse) {
+      pushWithUniqueId(currentResponse);
     }
+    currentResponse = null;
+    currentToolMessages = [];
   };
 
   for (const message of messages) {
@@ -743,13 +932,7 @@ export const groupAssistantMessages = (messages: Message[]): Message[] => {
       flushCurrentGroup();
       currentResponse = message;
     } else if (isToolMessage(message)) {
-      if (currentResponse) {
-        // Add to current group
-        currentToolMessages.push(message);
-      } else {
-        // Orphan tool message - push as-is
-        pushWithUniqueId(message);
-      }
+      currentToolMessages.push(message);
     } else {
       // Other message types - flush current group and push as-is
       flushCurrentGroup();
@@ -764,6 +947,10 @@ export const groupAssistantMessages = (messages: Message[]): Message[] => {
 };
 
 export const areMessagesEqual = (prevMessage: Message, nextMessage: Message): boolean => {
+  // Message objects are immutable once published, so identical references are guaranteed equal
+  if (prevMessage === nextMessage) {
+    return true;
+  }
   // Check basic message properties
   if (prevMessage.id !== nextMessage.id) {
     return false;
@@ -833,7 +1020,11 @@ export const areMessagesEqual = (prevMessage: Message, nextMessage: Message): bo
   }
 
   if (isAssistantGroupMessage(prevMessage) && isAssistantGroupMessage(nextMessage)) {
-    if (!areMessagesEqual(prevMessage.responseMessage, nextMessage.responseMessage)) {
+    if (
+      prevMessage.responseMessage && nextMessage.responseMessage
+        ? !areMessagesEqual(prevMessage.responseMessage, nextMessage.responseMessage)
+        : prevMessage.responseMessage !== nextMessage.responseMessage
+    ) {
       return false;
     }
     if (prevMessage.toolMessages.length !== nextMessage.toolMessages.length) {

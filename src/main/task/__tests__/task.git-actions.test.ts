@@ -5,7 +5,14 @@
  * and error reporting via reportGitActionError.
  */
 
+import fs from 'fs/promises';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CONFLICT_RESOLUTION_PROFILE } from '@common/agent';
+
+import { Task } from '../task';
+
+const { runConflictAgent } = vi.hoisted(() => ({ runConflictAgent: vi.fn() }));
 
 vi.mock('@/logger', () => ({
   default: {
@@ -24,6 +31,7 @@ vi.mock('fs/promises', () => ({
     stat: vi.fn().mockRejectedValue(new Error('File not found')),
     readdir: vi.fn().mockResolvedValue([]),
     rm: vi.fn().mockResolvedValue(undefined),
+    unlink: vi.fn().mockResolvedValue(undefined),
   },
   mkdir: vi.fn().mockResolvedValue(undefined),
   writeFile: vi.fn().mockResolvedValue(undefined),
@@ -37,6 +45,7 @@ vi.mock('@/utils', () => ({
   fileExists: vi.fn().mockResolvedValue(false),
   filterIgnoredFiles: vi.fn().mockResolvedValue([]),
   isDirectory: vi.fn().mockResolvedValue(true),
+  execWithShellPath: vi.fn().mockResolvedValue({ stdout: '', stderr: '' }),
 }));
 
 vi.mock('@/constants', () => ({
@@ -63,6 +72,7 @@ vi.mock('@/constants', () => ({
 vi.mock('@/agent', () => ({
   Agent: class {
     run = vi.fn();
+    runAgent = runConflictAgent;
     dispose = vi.fn();
   },
   McpManager: class {},
@@ -122,12 +132,19 @@ vi.mock('uuid', () => ({
   v4: vi.fn(() => 'test-uuid'),
 }));
 
-import { Task } from '../task';
+import type { PromptContext } from '@common/types';
+import type { PromptsManager } from '@/prompts';
+
+import { execWithShellPath } from '@/utils';
 
 describe('Task - git actions', () => {
   const baseDir = '/test/project';
   const worktreePath = '/test/worktrees/task-1';
   const worktreeBranch = 'aider-desk/task/worktree-branch';
+  const mockPromptsManager = {
+    getConflictResolutionPrompt: vi.fn().mockResolvedValue('Resolve the conflict'),
+    getConflictResolutionSystemPrompt: vi.fn().mockResolvedValue('Conflict resolution'),
+  };
 
   let task: Task;
   let mockProject: any;
@@ -149,7 +166,7 @@ describe('Task - git actions', () => {
       {} as any,
       mockGitManager,
       {} as any,
-      {} as any,
+      mockPromptsManager as unknown as PromptsManager,
       { isInitialized: vi.fn(() => false) } as any,
       {} as any,
       workingMode === 'worktree'
@@ -186,7 +203,7 @@ describe('Task - git actions', () => {
       listBranches: vi.fn().mockResolvedValue([]),
       getSyncCommits: vi.fn().mockResolvedValue({ behindCount: 1, aheadCount: 2 }),
       createBranch: vi.fn().mockResolvedValue(undefined),
-      checkoutBranch: vi.fn().mockResolvedValue(undefined),
+      checkoutBranch: vi.fn().mockResolvedValue({}),
       deleteBranch: vi.fn().mockResolvedValue(undefined),
       mergeIntoCurrent: vi.fn().mockResolvedValue({ output: 'merged' }),
       rebaseOnto: vi.fn().mockResolvedValue({ output: 'rebased' }),
@@ -233,7 +250,27 @@ describe('Task - git actions', () => {
 
     it('checkoutGitBranch delegates with task repo path', async () => {
       await task.checkoutGitBranch('feature', true, false);
-      expect(mockGitManager.checkoutBranch).toHaveBeenCalledWith(baseDir, 'feature', true, false);
+      expect(mockGitManager.checkoutBranch).toHaveBeenCalledWith(baseDir, 'feature', true, false, undefined);
+    });
+
+    it('returns the Smart Checkout prompt result without reporting a Git error', async () => {
+      mockGitManager.checkoutBranch.mockResolvedValue({ requiresSmartCheckout: true });
+      const reportError = vi.spyOn(task, 'reportGitActionError');
+
+      await expect(task.checkoutGitBranch('feature')).resolves.toEqual({ requiresSmartCheckout: true });
+
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    it('passes Smart Checkout through and logs a persistent conflict resolution action', async () => {
+      const result = { conflictedFiles: ['file.txt'], backupRef: 'backup-hash' };
+      mockGitManager.checkoutBranch.mockResolvedValue(result);
+      const addLog = vi.spyOn(task, 'addLogMessage').mockImplementation(() => {});
+
+      await expect(task.checkoutGitBranch('feature', false, false, true)).resolves.toEqual(result);
+
+      expect(mockGitManager.checkoutBranch).toHaveBeenCalledWith(baseDir, 'feature', false, false, true);
+      expect(addLog).toHaveBeenCalledWith('warning', expect.stringContaining('backup-hash'), true, undefined, [{ id: 'resolve-conflicts-with-agent' }], true);
     });
 
     it('mergeIntoCurrentBranch delegates with task repo path', async () => {
@@ -326,7 +363,7 @@ describe('Task - git actions', () => {
   describe('checkoutGitBranch takeOver guard', () => {
     it('delegates takeOver checkout for local task', async () => {
       await task.checkoutGitBranch('feature', false, true);
-      expect(mockGitManager.checkoutBranch).toHaveBeenCalledWith(baseDir, 'feature', false, true);
+      expect(mockGitManager.checkoutBranch).toHaveBeenCalledWith(baseDir, 'feature', false, true, undefined);
     });
 
     it('rejects takeOver checkout for worktree task', async () => {
@@ -394,6 +431,161 @@ describe('Task - git actions', () => {
 
       await expect(worktreeTask.sendUpdatedFilesUpdated()).resolves.toBeUndefined();
       expect(mockEventManager.sendUpdatedFilesUpdated).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('resolveConflictsWithAgent', () => {
+    beforeEach(() => {
+      runConflictAgent.mockReset().mockResolvedValue(undefined);
+      vi.mocked(fs.readFile).mockReset().mockResolvedValue('resolved content');
+      vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+      vi.mocked(execWithShellPath).mockReset().mockResolvedValue({ stdout: '', stderr: '' });
+      mockGitManager.getRebaseState.mockResolvedValue({ inProgress: false, hasUnmergedPaths: true, unmergedFiles: ['message.txt'] });
+      mockGitManager.listConflictedFiles = vi.fn().mockResolvedValue(['message.txt']);
+      mockGitManager.collectConflictContext = vi.fn().mockResolvedValue({
+        base: 'original',
+        ours: 'main version',
+        theirs: 'local edits',
+        current: 'conflict markers',
+      });
+    });
+
+    const prepareResolution = (target: Task) => {
+      vi.spyOn(target, 'getTaskAgentProfile').mockResolvedValue(CONFLICT_RESOLUTION_PROFILE);
+      vi.spyOn(target, 'saveTask').mockResolvedValue(target.task);
+      vi.spyOn(target, 'addLogMessage').mockImplementation(() => {});
+      return vi.spyOn(target, 'getUpdatedFiles').mockResolvedValue([{ path: 'message.txt', additions: 1, deletions: 1, hasConflicts: false }]);
+    };
+
+    it.each(['local', 'worktree'] as const)('refreshes Updated Files after staging resolved conflicts in %s mode', async (mode) => {
+      const target = mode === 'worktree' ? createTask('worktree') : task;
+      const directoryPath = mode === 'worktree' ? worktreePath : baseDir;
+      const getUpdatedFiles = prepareResolution(target);
+
+      await target.resolveConflictsWithAgent();
+
+      expect(runConflictAgent).toHaveBeenCalledOnce();
+      expect(execWithShellPath).toHaveBeenCalledWith('git add -- "message.txt"', { cwd: directoryPath });
+      expect(mockEventManager.sendUpdatedFilesUpdated).toHaveBeenCalledWith(baseDir, 'test-task-id', directoryPath, [
+        { path: 'message.txt', additions: 1, deletions: 1, hasConflicts: false },
+      ]);
+      expect(vi.mocked(execWithShellPath).mock.invocationCallOrder[0]).toBeLessThan(getUpdatedFiles.mock.invocationCallOrder[0]);
+      expect(mockEventManager.sendTaskGitStatusUpdated).toHaveBeenCalled();
+    });
+
+    it('refreshes Updated Files even when conflict resolution fails', async () => {
+      prepareResolution(task);
+      runConflictAgent.mockRejectedValueOnce(new Error('Resolution failed'));
+
+      await task.resolveConflictsWithAgent();
+
+      expect(execWithShellPath).not.toHaveBeenCalled();
+      expect(mockEventManager.sendUpdatedFilesUpdated).toHaveBeenCalledOnce();
+      expect(mockEventManager.sendTaskGitStatusUpdated).toHaveBeenCalledOnce();
+    });
+
+    it.each(['<<<<<<< HEAD', '=======', '>>>>>>> branch', '||||||| base', '<<<<<<<<<< HEAD'])(
+      'does not stage or report success when %s remains in the file',
+      async (marker) => {
+        prepareResolution(task);
+        vi.mocked(fs.readFile).mockResolvedValue(`before\n${marker}\nafter`);
+
+        await task.resolveConflictsWithAgent();
+
+        expect(execWithShellPath).not.toHaveBeenCalled();
+        expect(task.addLogMessage).toHaveBeenCalledWith(
+          'error',
+          'Failed to resolve message.txt: Conflict markers remain in the file',
+          true,
+          expect.objectContaining({ group: expect.objectContaining({ name: 'Failed to resolve message.txt', finished: true }) }),
+        );
+        expect(task.addLogMessage).not.toHaveBeenCalledWith('info', 'Resolved message.txt', true, expect.anything());
+      },
+    );
+
+    it('reports usage-limit failures in the resolution group without staging', async () => {
+      prepareResolution(task);
+      runConflictAgent.mockRejectedValueOnce(new Error('Usage limit reached'));
+
+      await task.resolveConflictsWithAgent();
+
+      expect(execWithShellPath).not.toHaveBeenCalled();
+      expect(task.addLogMessage).toHaveBeenCalledWith(
+        'error',
+        'Failed to resolve message.txt: Usage limit reached',
+        true,
+        expect.objectContaining({ group: expect.objectContaining({ name: 'Failed to resolve message.txt', finished: true }) }),
+      );
+    });
+
+    it('waits for other files to finish when one resolution fails', async () => {
+      prepareResolution(task);
+      mockGitManager.listConflictedFiles.mockResolvedValue(['failed.txt', 'resolved.txt']);
+      runConflictAgent.mockImplementation(async (_task: Task, _profile: unknown, _prompt: string, _mode: string, context: PromptContext) => {
+        if (context.group?.name === 'Resolving failed.txt...') {
+          throw new Error('Usage limit reached');
+        }
+      });
+
+      await task.resolveConflictsWithAgent();
+
+      expect(execWithShellPath).toHaveBeenCalledExactlyOnceWith('git add -- "resolved.txt"', { cwd: baseDir });
+      expect(task.addLogMessage).toHaveBeenCalledWith('info', 'Resolved resolved.txt', true, expect.anything());
+      expect(mockEventManager.sendUpdatedFilesUpdated).toHaveBeenCalledOnce();
+    });
+
+    it('does not stage interrupted resolutions', async () => {
+      prepareResolution(task);
+      runConflictAgent.mockImplementation(async (...args: unknown[]) => {
+        const signal = args[9] as AbortSignal;
+        Object.defineProperty(signal, 'aborted', { value: true });
+      });
+
+      await task.resolveConflictsWithAgent();
+
+      expect(execWithShellPath).not.toHaveBeenCalled();
+      expect(task.addLogMessage).toHaveBeenCalledWith(
+        'warning',
+        'Resolution of message.txt interrupted',
+        true,
+        expect.objectContaining({ group: expect.objectContaining({ finished: true }) }),
+      );
+    });
+
+    it('does not report success when staging fails', async () => {
+      prepareResolution(task);
+      vi.mocked(execWithShellPath).mockRejectedValueOnce(new Error('Staging failed'));
+
+      await task.resolveConflictsWithAgent();
+
+      expect(task.addLogMessage).toHaveBeenCalledWith('error', 'Failed to resolve message.txt: Staging failed', true, expect.anything());
+      expect(task.addLogMessage).not.toHaveBeenCalledWith('info', 'Resolved message.txt', true, expect.anything());
+    });
+
+    it('marks context collection failures as failed and finishes the group', async () => {
+      prepareResolution(task);
+      mockGitManager.collectConflictContext.mockRejectedValueOnce(new Error('Cannot read conflict context'));
+
+      await task.resolveConflictsWithAgent();
+
+      expect(execWithShellPath).not.toHaveBeenCalled();
+      expect(task.addLogMessage).toHaveBeenCalledWith(
+        'error',
+        'Failed to resolve message.txt: Cannot read conflict context',
+        true,
+        expect.objectContaining({ group: expect.objectContaining({ finished: true }) }),
+      );
+    });
+
+    it('refreshes Updated Files when conflicts disappear before resolution starts', async () => {
+      prepareResolution(task);
+      mockGitManager.listConflictedFiles.mockResolvedValue([]);
+
+      await task.resolveConflictsWithAgent();
+
+      expect(runConflictAgent).not.toHaveBeenCalled();
+      expect(mockEventManager.sendUpdatedFilesUpdated).toHaveBeenCalledOnce();
+      expect(mockEventManager.sendTaskGitStatusUpdated).toHaveBeenCalledOnce();
     });
   });
 

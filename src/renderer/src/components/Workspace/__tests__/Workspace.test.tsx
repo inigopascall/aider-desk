@@ -11,6 +11,17 @@ vi.mock('@/contexts/ProjectSettingsContext', () => ({
   useProjectSettings: () => ({ projectSettings: null, saveProjectSettings: vi.fn() }),
 }));
 
+vi.mock('@/contexts/ExtensionsContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/contexts/ExtensionsContext')>()),
+  useExtensions: vi.fn(() => ({
+    componentProps: {
+      projectDir: '/project',
+      task: null,
+      agentProfile: null,
+    },
+  })),
+}));
+
 vi.mock('@/hooks/useOS', () => ({
   useOS: () => null,
 }));

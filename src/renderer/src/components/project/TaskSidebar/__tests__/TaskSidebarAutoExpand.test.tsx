@@ -53,7 +53,8 @@ vi.mock('@/stores/taskStore', () => ({
 }));
 
 // Mock useExtensions hook
-vi.mock('@/contexts/ExtensionsContext', () => ({
+vi.mock('@/contexts/ExtensionsContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/contexts/ExtensionsContext')>()),
   useExtensions: vi.fn(() => ({
     componentProps: {
       projectDir: '/test/project',
@@ -88,7 +89,17 @@ describe('TaskSidebar Auto Expand', () => {
   const newSubtask = { id: 'subtask-new', name: 'New Subtask', updatedAt: '2023-01-03T00:00:00Z', parentId: 'parent-1' } as TaskData;
 
   const makeSidebar = (tasks: TaskData[], activeTaskId: string) => (
-    <TaskSidebar loading={false} tasks={tasks} activeTaskId={activeTaskId} onTaskSelect={vi.fn()} isCollapsed={false} onToggleCollapse={vi.fn()} />
+    <TaskSidebar
+      projectDir="/test/project"
+      showArchived={false}
+      onShowArchivedChange={vi.fn()}
+      loading={false}
+      tasks={tasks}
+      activeTaskId={activeTaskId}
+      onTaskSelect={vi.fn()}
+      isCollapsed={false}
+      onToggleCollapse={vi.fn()}
+    />
   );
 
   beforeEach(() => {

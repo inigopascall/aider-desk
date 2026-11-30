@@ -168,6 +168,7 @@ describe('Project - createNewTask', () => {
       sendTaskDeleted: vi.fn(),
     };
     mockModelManager = {
+      getProviders: vi.fn(() => []),
       getProviderModels: vi.fn(() => Promise.resolve({ models: [] })),
       getAiderModelMapping: vi.fn(() => ({
         modelName: 'default-model',
@@ -572,6 +573,7 @@ describe('Project - deleteTask', () => {
     } as unknown as EventManager;
 
     mockModelManager = {
+      getProviders: vi.fn(() => []),
       getProviderModels: vi.fn(() => Promise.resolve({ models: [] })),
       getAiderModelMapping: vi.fn(() => ({
         modelName: 'default-model',

@@ -13,6 +13,7 @@ import {
   EnvironmentVariable,
   FileEdit,
   GitSyncCommits,
+  GitCheckoutResult,
   InstalledExtension,
   ExtensionToolInfo,
   McpOAuthStatusData,
@@ -47,8 +48,11 @@ import {
   SwitchToWorktreeOptions,
 } from '@common/types';
 import { compareBaseDirs, normalizeBaseDir } from '@common/utils';
+import { mergeTaskStateDefinitions } from '@common/task-states';
 // @ts-expect-error istextorbinary is not typed properly
 import { isBinary } from 'istextorbinary';
+
+import { readTaskImage } from './utils/read-task-image';
 
 import type { ModeDefinition, ExtensionConfigComponent, ExtensionOperationResult, ExtensionUIComponent, EffectiveModelSettings } from '@common/types';
 import type { WindowManager } from '@/window-manager';
@@ -82,6 +86,7 @@ import {
 import { expandTilde } from '@/agent/utils';
 import { AIDER_DESK_TMP_DIR, LOGS_DIR } from '@/constants';
 import { EventManager } from '@/events';
+import { getInputPromptBroker } from '@/extensions/input-prompt-broker';
 import { isElectron } from '@/app';
 import { NetworkManager } from '@/network-manager';
 import { deleteRepositoryMappingFile, listRepositoryMappingFiles } from '@/repository-mappings';
@@ -331,10 +336,10 @@ export class EventsHandler {
     }
   }
 
-  async undoContextChange(baseDir: string, taskId: string): Promise<boolean> {
+  async undoContextChange(baseDir: string, taskId: string, checkpointId?: string): Promise<boolean> {
     const task = this.projectManager.getProject(baseDir).getTask(taskId);
     if (task) {
-      return task.undoContextChange();
+      return task.undoContextChange(checkpointId);
     }
     return false;
   }
@@ -576,7 +581,9 @@ export class EventsHandler {
   }
 
   respondInputPrompt(id: string, value: string | null, rememberSession?: boolean): void {
-    this.gitAskpassManager?.respond(id, value, rememberSession);
+    if (!getInputPromptBroker(this.eventManager).respond(id, value, rememberSession)) {
+      this.gitAskpassManager?.respond(id, value, rememberSession);
+    }
   }
 
   removeQueuedPrompt(baseDir: string, taskId: string, promptId: string): void {
@@ -703,12 +710,12 @@ export class EventsHandler {
     return this.mcpManager.getOAuthStatus(serverConfig);
   }
 
-  async startMcpOAuth(serverName: string, config?: McpServerConfig, projectDir?: string): Promise<string> {
+  async startMcpOAuth(serverName: string, config?: McpServerConfig, projectDir?: string, reopen?: boolean): Promise<string> {
     const serverConfig = config ?? this.mcpConfigManager.getMergedServers(projectDir)[serverName];
     if (!serverConfig) {
       throw new Error(`MCP server '${serverName}' is not configured`);
     }
-    return this.mcpManager.startOAuth(serverName, serverConfig);
+    return this.mcpManager.startOAuth(serverName, serverConfig, reopen);
   }
 
   async disconnectMcpOAuth(serverName: string, config?: McpServerConfig, projectDir?: string): Promise<void> {
@@ -876,6 +883,14 @@ export class EventsHandler {
     await task.restoreFile(filePath, previousPath);
   }
 
+  async readImage(baseDir: string, taskId: string, filePath: string): Promise<string> {
+    const task = this.projectManager.getProject(baseDir).getTask(taskId);
+    if (!task) {
+      throw new Error('Task not found');
+    }
+    return readTaskImage(task.getTaskDir(), filePath);
+  }
+
   async readFile(baseDir: string, taskId: string, filePath: string): Promise<string> {
     const task = this.projectManager.getProject(baseDir).getTask(taskId);
     const expandedPath = expandTilde(filePath);
@@ -946,8 +961,15 @@ export class EventsHandler {
     await this.getTaskOrThrow(baseDir, taskId).createGitBranch(name, startPoint, checkout);
   }
 
-  async checkoutGitBranch(baseDir: string, taskId: string, branch: string, createTracking?: boolean, takeOver?: boolean): Promise<void> {
-    await this.getTaskOrThrow(baseDir, taskId).checkoutGitBranch(branch, createTracking, takeOver);
+  async checkoutGitBranch(
+    baseDir: string,
+    taskId: string,
+    branch: string,
+    createTracking?: boolean,
+    takeOver?: boolean,
+    smartCheckout?: boolean,
+  ): Promise<GitCheckoutResult> {
+    return await this.getTaskOrThrow(baseDir, taskId).checkoutGitBranch(branch, createTracking, takeOver, smartCheckout);
   }
 
   async deleteGitBranch(baseDir: string, taskId: string, branch: string, force?: boolean): Promise<void> {
@@ -1122,12 +1144,16 @@ export class EventsHandler {
     return await this.projectManager.getProject(baseDir).forkTask(taskId, messageId);
   }
 
-  async getTasks(baseDir: string): Promise<TaskData[]> {
-    return this.projectManager.getProject(baseDir).getTasks();
+  async forkTaskFromCheckpoint(baseDir: string, taskId: string, checkpointId: string): Promise<TaskData> {
+    return await this.projectManager.getProject(baseDir).forkTaskFromCheckpoint(taskId, checkpointId);
   }
 
-  async reloadTasks(baseDir: string): Promise<TaskData[]> {
-    return this.projectManager.getProject(baseDir).reloadTasks();
+  async getTasks(baseDir: string, includeArchived = true): Promise<TaskData[]> {
+    return this.projectManager.getProject(baseDir).getTasks(includeArchived);
+  }
+
+  async reloadTasks(baseDir: string, includeArchived = true): Promise<TaskData[]> {
+    return this.projectManager.getProject(baseDir).reloadTasks(includeArchived);
   }
 
   async loadTask(baseDir: string, taskId: string): Promise<TaskStateData> {
@@ -1325,8 +1351,8 @@ export class EventsHandler {
   async openPath(path: string): Promise<boolean> {
     try {
       const { shell } = await import('electron');
-      await shell.openPath(path);
-      return true;
+      const error = await shell.openPath(path);
+      return !error;
     } catch (error) {
       logger.error('Failed to open path:', {
         path,
@@ -1604,6 +1630,14 @@ export class EventsHandler {
     }
 
     return await this.extensionManager.updateExtension(extensionId, repositoryUrl, project);
+  }
+
+  getTaskStateDefinitions(projectDir?: string) {
+    const project = projectDir !== undefined ? this.projectManager.getOpenProject(projectDir) : undefined;
+    if (projectDir !== undefined && !project) {
+      throw new Error('Project not found');
+    }
+    return mergeTaskStateDefinitions(this.extensionManager.getTaskStateDefinitions(project));
   }
 
   getUIComponents(placement?: string, projectDir?: string, taskId?: string): ExtensionUIComponent[] {

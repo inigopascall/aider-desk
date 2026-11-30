@@ -575,10 +575,18 @@ describe('QuickChatManager', () => {
       );
       expect(profile.toolApprovals).toEqual({ x: ToolApprovalState.Ask });
       const outbound = generate.mock.calls.at(-1)![0].messages;
-      const filesIndex = outbound.findIndex((message: any) => message.content === 'FILES');
+      // Consecutive user messages are merged before the model call, so read the text out of each outbound message.
+      const textOf = (message: any): string =>
+        typeof message.content === 'string' ? message.content : (message.content as any[]).map((part: any) => (part.type === 'text' ? part.text : '')).join('');
+      const filesIndex = outbound.findIndex((message: any) => textOf(message).includes('FILES'));
       const assistantIndex = outbound.findIndex((message: any) => message.role === 'assistant');
+      expect(assistantIndex).toBeGreaterThanOrEqual(0);
+      if (includeContextFiles) {
+        expect(filesIndex).toBeGreaterThanOrEqual(0);
+      }
       expect(filesIndex > assistantIndex).toBe(includeContextFiles);
-      expect(outbound.at(-1)).toEqual({ role: 'user', content: 'question' });
+      expect(outbound.at(-1).role).toBe('user');
+      expect(textOf(outbound.at(-1)).endsWith('question')).toBe(true);
       manager.dispose();
     }
   });

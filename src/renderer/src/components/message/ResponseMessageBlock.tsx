@@ -20,6 +20,7 @@ import { getQuickChatTaskKey, useQuickChatStore } from '@/stores/quickChatStore'
 
 type Props = {
   baseDir: string;
+  taskId?: string;
   message: ResponseMessage;
   allFiles: string[];
   renderMarkdown: boolean;
@@ -35,6 +36,7 @@ type Props = {
 
 export const ResponseMessageBlock = ({
   baseDir,
+  taskId,
   message,
   allFiles,
   renderMarkdown,
@@ -116,7 +118,7 @@ export const ResponseMessageBlock = ({
     [hovered, answered, quickChat, pendingIds],
   );
 
-  const parsedContent = useParsedContent(baseDir, message.content, allFiles, renderMarkdown, showThinking, message.reasoning, answered);
+  const parsedContent = useParsedContent(baseDir, message.content, allFiles, renderMarkdown, showThinking, message.reasoning, taskId, answered);
 
   const { selectionMode, onMouseDown: handleMouseDown } = useMessageSelection({
     contentRef,

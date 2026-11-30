@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AIDER_TOOL_GROUP_NAME, AIDER_TOOL_RUN_PROMPT, SUBAGENTS_TOOL_GROUP_NAME, SUBAGENTS_TOOL_RUN_TASK, TOOL_GROUP_NAME_SEPARATOR } from '@common/tools';
+import { ModelModality } from '@common/types';
+import { DEFAULT_AGENT_PROFILE } from '@common/agent';
 
 import { prepareMessagesForModel } from '../message-preparation';
 import { transformMessages } from '../message-preparation/transformations';
@@ -9,6 +11,7 @@ import { getSubagentFinalText } from '../message-preparation/tool-results';
 import type { ModelMessage, ToolResultPart } from 'ai';
 import type { ExtensionManager } from '@/extensions';
 import type { Task } from '@/task';
+import type { PreparedMessagesOptions } from '../message-preparation';
 
 vi.mock('@/logger');
 
@@ -51,6 +54,50 @@ describe('message transformation', () => {
     expect(transformed).toEqual([toolMessage(subagentTool, { type: 'text', value: 'final' })]);
     expect(transformMessages(transformed)).toEqual(transformed);
     expect(messages).toEqual([subagentMessage()]);
+  });
+
+  it('merges consecutive user messages into one', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '<compacted-edits>\n- src/foo.ts\n</compacted-edits>' },
+      { role: 'user', content: 'please continue' },
+    ];
+    const transformed = transformMessages(messages);
+    expect(transformed).toHaveLength(1);
+    expect(transformed[0].role).toBe('user');
+    expect(transformed[0].content).toBe('<compacted-edits>\n- src/foo.ts\n</compacted-edits>\n\nplease continue');
+  });
+
+  it('merges consecutive user messages with mixed string and parts content', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: 'compaction note' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'real prompt' },
+          { type: 'image', image: 'data:image/png;base64,abc' },
+        ],
+      },
+    ];
+    const transformed = transformMessages(messages);
+    expect(transformed).toHaveLength(1);
+    expect(transformed[0].role).toBe('user');
+    const content = transformed[0].content as Array<{ type: string; text?: string }>;
+    expect(content).toHaveLength(3);
+    expect(content[0]).toEqual({ type: 'text', text: 'compaction note' });
+    expect(content[1]).toEqual({ type: 'text', text: 'real prompt' });
+    expect(content[2].type).toBe('image');
+  });
+
+  it('keeps user messages separated by other roles untouched', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: 'first' },
+      toolMessage('test', { type: 'text', value: 'result' }),
+      { role: 'user', content: 'second' },
+    ];
+    const transformed = transformMessages(messages);
+    expect(transformed).toHaveLength(3);
+    expect(transformed[0].content).toBe('first');
+    expect(transformed[2].content).toBe('second');
   });
 
   it('supports current and legacy subagent results and empty histories', () => {
@@ -178,6 +225,113 @@ describe('duplicate screenshot preservation', () => {
   });
 });
 
+describe('attachment filtering', () => {
+  const filteringOptions: PreparedMessagesOptions = {
+    providerId: 'provider',
+    modelName: 'text-only',
+    allowWarnings: true,
+    resolveModalities: (providerId: string, modelName: string) =>
+      providerId === 'provider' && modelName === 'text-only'
+        ? { input: [ModelModality.Text], output: [ModelModality.Text] }
+        : { input: [ModelModality.Text], output: [ModelModality.Text] },
+  };
+
+  const warningsTask = () => {
+    const logs: Array<{ type: string; message: string }> = [];
+    const taskObject = {
+      project: {},
+      addLogMessage: (type: string, message: string) => logs.push({ type, message }),
+    } as unknown as Task;
+    return { taskObject, logs };
+  };
+
+  it('filters unsupported attachments at the end of the chain and warns once', async () => {
+    const messages = [
+      toolMessage('image-tool', {
+        type: 'json',
+        value: { content: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }] },
+      }),
+    ];
+    const { taskObject, logs } = warningsTask();
+    const result = await prepareMessagesForModel(messages, undefined, taskObject, null, [], -1, undefined, filteringOptions);
+    expect(JSON.stringify(result)).not.toContain('"type":"file"');
+    expect(JSON.stringify(result)).toContain('Attachment omitted');
+    expect(logs).toHaveLength(1);
+    expect(logs[0].type).toBe('warning');
+    expect(logs[0].message).toContain('provider/text-only');
+  });
+
+  it('filters silently when warnings are not allowed', async () => {
+    const messages = [
+      toolMessage('image-tool', {
+        type: 'json',
+        value: { content: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }] },
+      }),
+    ];
+    const { taskObject, logs } = warningsTask();
+    const result = await prepareMessagesForModel(messages, undefined, taskObject, null, [], -1, undefined, {
+      ...filteringOptions,
+      allowWarnings: false,
+    });
+    expect(JSON.stringify(result)).not.toContain('"type":"file"');
+    expect(logs).toHaveLength(0);
+  });
+
+  it('keeps messages unfiltered without model options', async () => {
+    const messages = [
+      toolMessage('image-tool', {
+        type: 'json',
+        value: { content: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }] },
+      }),
+    ];
+    const result = await prepareMessagesForModel(messages, undefined, null, null, [], -1);
+    const images = result.flatMap((message) =>
+      message.role === 'user' && Array.isArray(message.content) ? message.content.filter((part) => part.type === 'file') : [],
+    );
+    expect(images).toHaveLength(1);
+  });
+});
+
+describe('persistent log message filtering', () => {
+  it('filters out log messages from the prepared result', async () => {
+    const messages = [
+      { role: 'user', content: 'Hello' },
+      { role: 'log', content: 'Conversation compacted.', level: 'info', id: 'log-1', timestamp: 1 },
+      { role: 'assistant', content: [{ type: 'text', text: 'Hi there' }] },
+    ] as unknown as ModelMessage[];
+
+    const result = await prepareMessagesForModel(messages);
+
+    expect(result).toHaveLength(2);
+    expect(result[0].role).toBe('user');
+    expect(result[1].role).toBe('assistant');
+  });
+
+  it('filters out multiple log messages while preserving regular messages', async () => {
+    const messages = [
+      { role: 'log', content: 'First log', level: 'info', id: 'log-1', timestamp: 1 },
+      { role: 'user', content: 'Hello' },
+      { role: 'log', content: 'Second log', level: 'warning', id: 'log-2', timestamp: 2 },
+      { role: 'assistant', content: [{ type: 'text', text: 'Hi' }] },
+      { role: 'log', content: 'Third log', level: 'error', id: 'log-3', timestamp: 3 },
+    ] as unknown as ModelMessage[];
+
+    const result = await prepareMessagesForModel(messages);
+
+    expect(result).toHaveLength(2);
+    expect(result[0].role).toBe('user');
+    expect(result[1].role).toBe('assistant');
+  });
+
+  it('returns empty array when all messages are log messages', async () => {
+    const messages = [{ role: 'log', content: 'Only log', level: 'info', id: 'log-1', timestamp: 1 }] as unknown as ModelMessage[];
+
+    const result = await prepareMessagesForModel(messages);
+
+    expect(result).toHaveLength(0);
+  });
+});
+
 describe('cache annotation', () => {
   it('handles empty messages', () => {
     expect(applyCacheControl([], cacheControl)).toEqual([]);
@@ -190,5 +344,52 @@ describe('cache annotation', () => {
       { role: 'user', content: [{ type: 'text', text: 'hello', providerOptions: { custom: { key: true }, ...cacheControl.providerOptions } }] },
     ]);
     expect(messages[0].providerOptions).toBeUndefined();
+  });
+});
+
+describe('persistent log reminder and hook boundaries', () => {
+  const reminderTask = {
+    project: {},
+    task: {},
+    getTaskDir: () => '/project/worktree',
+    getProjectDir: () => '/project',
+  } as unknown as Task;
+  const profile = { ...DEFAULT_AGENT_PROFILE, useMemoryTools: false, useSubagents: false, useTodoTools: false };
+
+  it('remaps the selected user index without mutating source messages', async () => {
+    const messages = [
+      { role: 'log', content: 'Initialized', level: 'info' },
+      { role: 'user', content: 'Earlier request' },
+      { role: 'log', content: 'Compacted', level: 'info' },
+      { role: 'assistant', content: 'Earlier response' },
+      { role: 'user', content: 'Current request' },
+    ] as unknown as ModelMessage[];
+    const result = await prepareMessagesForModel(messages, undefined, reminderTask, profile, [], 4);
+    expect(result).toHaveLength(3);
+    expect(result[0].content).toBe('Earlier request');
+    expect(result[2].content).toContain('<ThisIsImportant>');
+    expect(result[2].content).toContain('/project/worktree');
+    expect(messages[4].content).toBe('Current request');
+  });
+
+  it.each([
+    ['onTransformMessages', 'transformedMessages'],
+    ['onOptimizeMessages', 'optimizedMessages'],
+    ['onApplyCacheControl', 'messages'],
+  ])('filters stored log context returned from %s', async (hook, field) => {
+    const dispatch = vi.fn(async (name: string, payload: Record<string, unknown>) =>
+      name === hook
+        ? {
+            ...payload,
+            [field]: [
+              { role: 'user', content: 'Request' },
+              { role: 'log', level: 'info', content: 'UI only' },
+            ],
+          }
+        : payload,
+    );
+    const result = await prepareMessagesForModel([{ role: 'user', content: 'Request' }], undefined, reminderTask, null, [], -1, extensionManager(dispatch));
+    expect(result).toEqual([{ role: 'user', content: 'Request' }]);
+    expect(dispatch).toHaveBeenCalledWith(hook, expect.any(Object), reminderTask.project, reminderTask);
   });
 });

@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
 import { updateTaskState, clearSession, setMessages, setWorkflowLogs, setHasWorkflowHistory } from '@/stores/taskStore';
-import { convertTaskStateMessages } from '@/utils/task-messages';
+import { convertTaskStateMessages, mergeTaskMessages } from '@/utils/task-messages';
 import { setTaskAllFiles } from '@/stores/taskFilesStore';
 import { useProjectStore } from '@/stores/projectStore';
 import { getTaskDir } from '@/utils/task-utils';
@@ -11,49 +11,54 @@ type UseTaskActionsParams = {
   baseDir: string;
 };
 
+const loadTaskIntoStore = async (api: ReturnType<typeof useApi>, baseDir: string, taskId: string) => {
+  try {
+    updateTaskState(taskId, { loading: true });
+
+    const hasWorkflowHistory =
+      useProjectStore
+        .getState()
+        .projectTasksMap.get(baseDir)
+        ?.find((t) => t.id === taskId)?.hasWorkflowHistory === true;
+    const [state, workflow] = await Promise.all([
+      api.loadTask(baseDir, taskId),
+      hasWorkflowHistory
+        ? api.loadWorkflowLogs(baseDir, taskId).catch((error) => {
+            // eslint-disable-next-line no-console
+            console.error('Failed to load workflow logs:', error);
+            return null;
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const { messages: stateMessages, files, todoItems, question, queuedPrompts } = state;
+    const messages = convertTaskStateMessages(stateMessages);
+
+    setMessages(taskId, (existingMessages) => mergeTaskMessages(messages, existingMessages));
+    setHasWorkflowHistory(taskId, hasWorkflowHistory);
+    setWorkflowLogs(taskId, workflow?.logs ?? []);
+    updateTaskState(taskId, {
+      loading: false,
+      loaded: true,
+      contextFiles: files,
+      todoItems: todoItems || [],
+      question,
+      queuedPrompts,
+      lastActiveAt: new Date(),
+    });
+  } catch (error) {
+    updateTaskState(taskId, { loading: false });
+    // eslint-disable-next-line no-console
+    console.error('Failed to load task:', error);
+  }
+};
+
 export const useTaskActions = ({ baseDir }: UseTaskActionsParams) => {
   const api = useApi();
 
   const loadTask = useCallback(
     async (taskId: string) => {
-      try {
-        updateTaskState(taskId, { loading: true });
-
-        const hasWorkflowHistory = useProjectStore.getState().projectTasksMap.get(baseDir)?.find((t) => t.id === taskId)?.hasWorkflowHistory === true;
-        const [state, workflow] = await Promise.all([
-          api.loadTask(baseDir, taskId),
-          hasWorkflowHistory
-            ? api.loadWorkflowLogs(baseDir, taskId).catch((error) => {
-                // eslint-disable-next-line no-console
-                console.error('Failed to load workflow logs:', error);
-                return null;
-              })
-            : Promise.resolve(null),
-        ]);
-
-        const { messages: stateMessages, files, todoItems, question, queuedPrompts } = state;
-        const messages = convertTaskStateMessages(stateMessages);
-
-        setMessages(taskId, (existingMessages) => [
-          ...messages,
-          ...existingMessages.filter((existingMessage) => !messages.some((message) => message.id === existingMessage.id)),
-        ]);
-        setHasWorkflowHistory(taskId, hasWorkflowHistory);
-        setWorkflowLogs(taskId, workflow?.logs ?? []);
-        updateTaskState(taskId, {
-          loading: false,
-          loaded: true,
-          contextFiles: files,
-          todoItems: todoItems || [],
-          question,
-          queuedPrompts,
-          lastActiveAt: new Date(),
-        });
-      } catch (error) {
-        updateTaskState(taskId, { loading: false });
-        // eslint-disable-next-line no-console
-        console.error('Failed to load task:', error);
-      }
+      await loadTaskIntoStore(api, baseDir, taskId);
     },
     [api, baseDir],
   );
@@ -124,7 +129,11 @@ export const useTaskActions = ({ baseDir }: UseTaskActionsParams) => {
   const refreshTask = useCallback(
     async (taskId: string) => {
       try {
-        const hasWorkflowHistory = useProjectStore.getState().projectTasksMap.get(baseDir)?.find((t) => t.id === taskId)?.hasWorkflowHistory === true;
+        const hasWorkflowHistory =
+          useProjectStore
+            .getState()
+            .projectTasksMap.get(baseDir)
+            ?.find((t) => t.id === taskId)?.hasWorkflowHistory === true;
         const [state, workflow] = await Promise.all([
           api.loadTask(baseDir, taskId),
           hasWorkflowHistory

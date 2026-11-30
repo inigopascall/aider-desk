@@ -9,12 +9,17 @@ import {
   ConnectorMessage,
   ContextFile,
   ContextMessage,
+  ContextLogMessage,
   ContextToolMessage,
+  LogData,
+  LogAction,
+  LogLevel,
   MessageRole,
   ResponseCompletedData,
   TaskContext,
   ToolData,
   UsageReportData,
+  PromptContext,
   UserMessageData,
 } from '@common/types';
 import { extractServerNameToolName, extractTextContent, isMessageEmpty, isTextContent } from '@common/utils';
@@ -52,6 +57,36 @@ export const getPreCompactionBackupFiles = async (dir: string): Promise<string[]
   } catch {
     return [];
   }
+};
+
+export const getMaxReferencedCheckpointId = (messages: ContextMessage[]): string | undefined => {
+  let maxId: string | undefined;
+  let maxSequence = 0;
+  for (const message of messages) {
+    if (message.role !== 'log' || !message.actions) {
+      continue;
+    }
+    const actions = message.actions.flatMap((action) => [action, ...(action.alternativeActions ?? [])]);
+    for (const action of actions) {
+      if (action.id !== 'undoContextChange' && action.id !== 'forkTaskFromCheckpoint') {
+        continue;
+      }
+      const data = action.data;
+      if (!data || typeof data !== 'object' || Array.isArray(data) || !('checkpointId' in data)) {
+        continue;
+      }
+      const checkpointId = data.checkpointId;
+      if (typeof checkpointId !== 'string') {
+        continue;
+      }
+      const sequence = getBackupSequence(checkpointId);
+      if (sequence > maxSequence) {
+        maxSequence = sequence;
+        maxId = checkpointId;
+      }
+    }
+  }
+  return maxId;
 };
 
 export class ContextManager {
@@ -135,6 +170,31 @@ export class ContextManager {
     }
 
     this.autosave();
+  }
+
+  addPersistentLogMessage(
+    level: LogLevel,
+    content: string,
+    promptContext?: PromptContext,
+    actions?: LogAction[],
+    timestamp?: number,
+    id = uuidv4(),
+  ): ContextLogMessage {
+    const message: ContextLogMessage = {
+      id,
+      role: 'log',
+      level,
+      content,
+      promptContext,
+      actions,
+      timestamp: timestamp ?? Date.now(),
+    };
+
+    this.messages.push(message);
+    logger.debug(`Task ${this.taskId}: Added persistent log message. Total messages: ${this.messages.length}`);
+
+    this.autosave();
+    return message;
   }
 
   private async isFileIgnored(contextFile: ContextFile): Promise<boolean> {
@@ -355,6 +415,9 @@ export class ContextManager {
           ...msg,
           content: msg.content.map((part) => ({ ...part })),
         };
+      }
+      if (msg.role === 'log') {
+        return { ...msg };
       }
       return {
         ...msg,
@@ -723,9 +786,15 @@ export class ContextManager {
     }) as { role: MessageRole; content: string }[];
   }
 
+  private get lockScope(): string {
+    // Lock names are global to the app; scope them by project so identical task ids
+    // (e.g. 'internal') in different projects never contend on the same lock
+    return `${this.task.getProjectDir()}-${this.taskId}`;
+  }
+
   private async saveInternal(): Promise<void> {
     // Serialize writes so concurrent saves cannot interleave and corrupt the file
-    await withLock(`context-save-${this.taskId}`, async () => {
+    await withLock(`context-save-${this.lockScope}`, async () => {
       try {
         const contextData: TaskContext = {
           version: CURRENT_CONTEXT_VERSION,
@@ -778,23 +847,74 @@ export class ContextManager {
     return path.dirname(this.storagePath);
   }
 
-  async backupContext(): Promise<void> {
-    try {
+  async backupContext(): Promise<string> {
+    return withLock(`context-backup-${this.lockScope}`, async () => {
       const dir = path.dirname(this.storagePath);
       const existingBackups = await getPreCompactionBackupFiles(dir);
       const maxNumber = existingBackups.reduce((max, file) => Math.max(max, getBackupSequence(file)), 0);
-
       const nextNumber = String(maxNumber + 1).padStart(3, '0');
-      const backupPath = path.join(dir, `context.pre-compaction.${nextNumber}.json`);
-      await fs.copyFile(this.storagePath, backupPath);
+      const checkpointId = `context.pre-compaction.${nextNumber}.json`;
+      await atomicWriteJsonFile(path.join(dir, checkpointId), {
+        version: CURRENT_CONTEXT_VERSION,
+        contextMessages: this.messages,
+        contextFiles: this.files,
+      } satisfies TaskContext);
+      return checkpointId;
+    });
+  }
 
-      logger.debug(`Task context backed up to ${backupPath}`, { taskId: this.taskId });
+  async readCompactionCheckpoint(checkpointId: string): Promise<ContextMessage[] | null> {
+    if (!/^context\.pre-compaction\.\d+\.json$/.test(checkpointId)) {
+      return null;
+    }
+    try {
+      const data: unknown = JSON.parse(await fs.readFile(path.join(path.dirname(this.storagePath), checkpointId), 'utf8'));
+      if (!data || typeof data !== 'object' || !('contextMessages' in data) || !Array.isArray(data.contextMessages)) {
+        return null;
+      }
+      if ('version' in data && (typeof data.version !== 'number' || data.version > CURRENT_CONTEXT_VERSION)) {
+        return null;
+      }
+      if (
+        !data.contextMessages.every((message: unknown) => {
+          if (
+            !message ||
+            typeof message !== 'object' ||
+            !('id' in message) ||
+            typeof message.id !== 'string' ||
+            !('role' in message) ||
+            !('content' in message)
+          ) {
+            return false;
+          }
+          if (message.role === 'log') {
+            return typeof message.content === 'string' && 'level' in message && ['info', 'warning', 'error'].includes(String(message.level));
+          }
+          return ['user', 'assistant', 'tool'].includes(String(message.role)) && (typeof message.content === 'string' || Array.isArray(message.content));
+        })
+      ) {
+        return null;
+      }
+      const context = await this.migrateContext(data);
+      return context.contextMessages;
     } catch (error) {
-      logger.error('Failed to backup task context:', { error, taskId: this.taskId });
+      logger.error('Failed to read compaction checkpoint', { error, checkpointId, taskId: this.taskId });
+      return null;
     }
   }
 
-  private async cleanupContext(): Promise<void> {
+  async copyCompactionCheckpointsFrom(source: ContextManager, checkpointId?: string): Promise<void> {
+    const files = await getPreCompactionBackupFiles(source.getSnapshotDir());
+    await fs.mkdir(this.getSnapshotDir(), { recursive: true });
+    const maxSequence = checkpointId ? getBackupSequence(checkpointId) : Number.MAX_SAFE_INTEGER;
+    for (const file of files) {
+      if (getBackupSequence(file) <= maxSequence) {
+        await fs.copyFile(path.join(source.getSnapshotDir(), file), path.join(this.getSnapshotDir(), file));
+      }
+    }
+  }
+
+  async removeMissingFiles(): Promise<void> {
     // Filter out files that no longer exist
     const existingFiles: ContextFile[] = [];
     for (const file of this.files) {
@@ -833,7 +953,7 @@ export class ContextManager {
     return migratedContext;
   }
 
-  async load(): Promise<void> {
+  async load(removeMissingFiles = true): Promise<void> {
     try {
       if (this.loaded) {
         return;
@@ -844,7 +964,7 @@ export class ContextManager {
         return;
       }
 
-      this.loadPromise = this.loadInternal();
+      this.loadPromise = this.loadInternal(removeMissingFiles);
       await this.loadPromise;
       this.loadPromise = null;
 
@@ -889,7 +1009,7 @@ export class ContextManager {
         this.messages = messages;
         this.files = files;
         this.undoSnapshot = null;
-        await this.cleanupContext();
+        await this.removeMissingFiles();
       }
 
       return changed;
@@ -987,16 +1107,17 @@ export class ContextManager {
     };
   }
 
-  private async loadInternal(): Promise<void> {
+  private async loadInternal(removeMissingFiles: boolean): Promise<void> {
     const contextData = await this.readContextFromDisk();
 
     if (contextData) {
       this.messages = contextData.contextMessages || [];
       this.files = contextData.contextFiles || [];
     }
+    if (removeMissingFiles) {
+      await this.removeMissingFiles();
+    }
     this.loaded = true;
-
-    await this.cleanupContext();
   }
 
   async loadMessages(messages: ContextMessage[], updateTaskState = true, executionId?: string, createSnapshot = false): Promise<void> {
@@ -1011,7 +1132,10 @@ export class ContextManager {
     const messagesData = this.getContextMessagesData(messages);
 
     for (const messageData of messagesData) {
-      if (messageData.type === 'user') {
+      if ('level' in messageData) {
+        // LogData - replay as log event
+        this.task.sendLog(messageData);
+      } else if (messageData.type === 'user') {
         // UserMessageData
         this.task.sendUserMessage(messageData);
       } else if (messageData.type === 'response-completed') {
@@ -1059,14 +1183,16 @@ export class ContextManager {
     }
   }
 
-  public getContextMessagesData(contextMessages: ContextMessage[] = this.messages): (UserMessageData | ResponseCompletedData | ToolData)[] {
-    const messagesData: (UserMessageData | ResponseCompletedData | ToolData)[] = [];
+  public getContextMessagesData(contextMessages: ContextMessage[] = this.messages): (UserMessageData | ResponseCompletedData | ToolData | LogData)[] {
+    const messagesData: (UserMessageData | ResponseCompletedData | ToolData | LogData)[] = [];
 
     for (const message of contextMessages) {
       const processToolResult = (part: ToolResultPart) => {
         const [serverName, toolName] = extractServerNameToolName(part.toolName);
         const promptContext = extractPromptContextFromToolResult(part.output.value) || message.promptContext;
-        const toolMessage = messagesData.find((message) => message.type === 'tool' && message.id === part.toolCallId) as ToolData | undefined;
+        const toolMessage = messagesData.find((message) => 'type' in message && message.type === 'tool' && message.id === part.toolCallId) as
+          | ToolData
+          | undefined;
 
         if (toolMessage) {
           toolMessage.response = JSON.stringify(part.output.value);
@@ -1184,10 +1310,12 @@ export class ContextManager {
               } else if (subMessage.role === 'tool') {
                 for (const subPart of subMessage.content) {
                   if (subPart.type === 'tool-result') {
-                    const toolMessage = messagesData.find((message) => message.type === 'tool' && message.id === subPart.toolCallId) as ToolData | undefined;
-                    if (toolMessage) {
-                      toolMessage.response = JSON.stringify(subPart.output.value);
-                      toolMessage.finished = true;
+                    const subToolMessage = messagesData.find((message) => 'type' in message && message.type === 'tool' && message.id === subPart.toolCallId) as
+                      | ToolData
+                      | undefined;
+                    if (subToolMessage) {
+                      subToolMessage.response = JSON.stringify(subPart.output.value);
+                      subToolMessage.finished = true;
                     }
                   }
                 }
@@ -1272,7 +1400,7 @@ export class ContextManager {
 
           // Now update tool messages with their responses from tool-results
           for (const [toolCallId, toolResultData] of toolResultsMap.entries()) {
-            const toolMessage = messagesData.find((msg) => msg.type === 'tool' && msg.id === toolCallId) as ToolData | undefined;
+            const toolMessage = messagesData.find((msg) => 'type' in msg && msg.type === 'tool' && msg.id === toolCallId) as ToolData | undefined;
 
             if (toolMessage) {
               toolMessage.response = JSON.stringify(toolResultData.output);
@@ -1336,6 +1464,20 @@ export class ContextManager {
           timestamp: message.timestamp,
         };
         messagesData.push(userMessageData);
+      } else if (message.role === 'log') {
+        const logData: LogData = {
+          id: message.id,
+          baseDir: this.task.getProjectDir(),
+          taskId: this.taskId,
+          level: message.level,
+          message: message.content,
+          finished: message.finished,
+          promptContext: message.promptContext,
+          actions: message.actions,
+          timestamp: message.timestamp,
+          persistent: true,
+        };
+        messagesData.push(logData);
       } else if (message.role === 'tool' && Array.isArray(message.content)) {
         for (const part of message.content) {
           if (part.type === 'tool-result') {
@@ -1359,6 +1501,8 @@ export class ContextManager {
         if (content) {
           markdown += `${content}\n\n`;
         }
+      } else if (message.role === 'log') {
+        markdown += `*(${message.level})* ${message.content}\n\n`;
       } else if (message.role === 'tool') {
         if (Array.isArray(message.content)) {
           for (const part of message.content) {

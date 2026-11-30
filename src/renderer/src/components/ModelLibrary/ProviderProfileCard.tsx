@@ -11,6 +11,7 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import {
   AnthropicIcon,
   AnthropicCompatibleIcon,
+  AtlasCloudIcon,
   AzureIcon,
   BedrockIcon,
   CerebrasIcon,
@@ -30,6 +31,7 @@ import {
   OpenAiIcon,
   OpenCodeIcon,
   OpenCodeGoIcon,
+  OpenLlmIcon,
   OpenRouterIcon,
   RequestyIcon,
   SyntheticIcon,
@@ -44,6 +46,7 @@ import { KimiPlanIcon } from '@/icons/KimiPlanIcon';
 const PROVIDER_ICON_MAP: Record<LlmProviderName, ComponentType<{ width?: number; height?: number; className?: string }>> = {
   anthropic: AnthropicIcon,
   'anthropic-compatible': AnthropicCompatibleIcon,
+  atlascloud: AtlasCloudIcon,
   azure: AzureIcon,
   bedrock: BedrockIcon,
   cerebras: CerebrasIcon,
@@ -65,6 +68,7 @@ const PROVIDER_ICON_MAP: Record<LlmProviderName, ComponentType<{ width?: number;
   'openai-compatible': OpenAiCompatibleIcon,
   opencode: OpenCodeIcon,
   'opencode-go': OpenCodeGoIcon,
+  openllm: OpenLlmIcon,
   openrouter: OpenRouterIcon,
   requesty: RequestyIcon,
   synthetic: SyntheticIcon,

@@ -176,7 +176,7 @@ describe('McpManager - recovery from a closed MCP client', () => {
 
     expect(result).toMatchObject({ content: [{ type: 'text', text: 'done' }] });
     expect(createSpy).toHaveBeenCalledTimes(1);
-    expect(createSpy).toHaveBeenCalledWith(SERVER, CONFIG, '/project', '/project/task', POOL_KEY);
+    expect(createSpy).toHaveBeenCalledWith(SERVER, CONFIG, '/project', '/project/task', POOL_KEY, undefined);
     expect(internals(manager).quarantine.size).toBe(0);
     await expect(internals(manager).mcpConnectors.get(POOL_KEY)).resolves.toBe(freshConnector);
     expect(fresh.sentToolCall()).toBe(true);

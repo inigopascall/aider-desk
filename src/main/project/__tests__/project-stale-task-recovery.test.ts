@@ -43,6 +43,13 @@ vi.mock('@/constants', () => ({
   AIDER_DESK_DATA_DIR: '/data',
   AIDER_DESK_CACHE_DIR: '/data/cache',
   LOGS_DIR: '/logs',
+  DISABLE_RECOVERY: false,
+}));
+vi.mock('@/repository-mappings', () => ({
+  ensureRepositoryMappingsInitialized: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('@/repository-mappings/instance', () => ({
+  getRepositoryMappingsManager: vi.fn(() => null),
 }));
 vi.mock('@/utils');
 vi.mock('@/utils/atomic-write');
@@ -162,25 +169,30 @@ describe('Project - stale task recovery on initial load', () => {
       baseDir,
       { getSettings: vi.fn(() => ({ taskSettings: {}, aider: { options: '' } })), getProjectSettings: vi.fn(() => ({})) } as any,
       {} as any,
-      {} as any,
+      { initializeForProject: vi.fn(() => Promise.resolve()) } as any,
       {} as any,
       {
         getAgentExecutions: vi.fn(() => []),
         saveAgentExecution: vi.fn(),
         deleteAgentExecution: vi.fn(),
+        cleanupAgentExecutions: vi.fn(() => 0),
+        getAgentHeartbeatAt: vi.fn(() => new Map()),
       } as any,
       mockEventManager as any,
       {} as any,
       {} as any,
+      { initializeForProject: vi.fn(() => Promise.resolve()) } as any,
       {} as any,
-      {} as any,
-      {} as any,
+      { watchProject: vi.fn(() => Promise.resolve()) } as any,
       mockExtensionManager as any,
       {} as any,
     );
 
-    // Wait for the initial load (including stale state recovery) to finish
-    await (project as any).tasksLoadingPromise;
+    // Run the real start sequence, then wait for the asynchronous stale recovery to settle
+    await project.start();
+    await vi.waitFor(() => {
+      expect(project.getTask('task-in-progress')!.task.state).toBe(DefaultTaskState.Interrupted);
+    });
   });
 
   it('converts a persisted IN_PROGRESS task to INTERRUPTED with an ISO interruptedAt during initial load', async () => {
@@ -255,6 +267,7 @@ describe('Project - loadTasks stale recovery orchestration', () => {
   let internalTask: { resetContext: Mock; recoverStaleInProgressState: Mock };
   let diskTask1: { resetContext: Mock; recoverStaleInProgressState: Mock };
   let diskTask2: { resetContext: Mock; recoverStaleInProgressState: Mock };
+  let prepareTaskSpy: Mock;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -275,8 +288,14 @@ describe('Project - loadTasks stale recovery orchestration', () => {
     project = Object.create(Project.prototype) as Project;
     Object.assign(project, {
       baseDir: '/test/project',
-      tasks: new Map(),
+      tasks: new Map<string, unknown>([
+        ['task-1', { task: createTaskData('task-1', DefaultTaskState.InProgress) }],
+        ['task-2', { task: createTaskData('task-2', DefaultTaskState.Todo) }],
+      ]),
+      deferredTasks: new Map(),
       tasksLoadingPromise: Promise.resolve(),
+      indexTaskMetadata: vi.fn(async () => undefined),
+      dataManager: { cleanupAgentExecutions: vi.fn(() => 0) },
       eventManager: { sendTaskUpdated: vi.fn() },
     });
 
@@ -284,7 +303,7 @@ describe('Project - loadTasks stale recovery orchestration', () => {
       prepareTask: (taskId: string) => Promise<unknown>;
       getTaskIdsFromDisk: () => Promise<string[]>;
     };
-    vi.spyOn(projectInternals, 'prepareTask').mockImplementation(async (taskId: string) => {
+    prepareTaskSpy = vi.spyOn(projectInternals, 'prepareTask').mockImplementation(async (taskId: string) => {
       if (taskId === INTERNAL_TASK_ID) {
         return internalTask;
       }
@@ -296,11 +315,15 @@ describe('Project - loadTasks stale recovery orchestration', () => {
     vi.spyOn(projectInternals, 'getTaskIdsFromDisk').mockResolvedValue(['task-1', 'task-2']);
   });
 
-  it('calls stale recovery for every disk-backed task during initial load', async () => {
+  it('prepares every disk-backed task without invoking stale recovery during loadTasks', async () => {
     await (project as any).loadTasks();
 
-    expect(diskTask1.recoverStaleInProgressState).toHaveBeenCalledTimes(1);
-    expect(diskTask2.recoverStaleInProgressState).toHaveBeenCalledTimes(1);
+    // Stale recovery sequencing is owned by start(), not loadTasks()
+    expect(prepareTaskSpy).toHaveBeenCalledWith('task-1');
+    expect(prepareTaskSpy).toHaveBeenCalledWith('task-2');
+    expect((project as any).dataManager.cleanupAgentExecutions).toHaveBeenCalledTimes(1);
+    expect(diskTask1.recoverStaleInProgressState).not.toHaveBeenCalled();
+    expect(diskTask2.recoverStaleInProgressState).not.toHaveBeenCalled();
   });
 
   it('never calls stale recovery for the internal task during initial load', async () => {
@@ -308,6 +331,73 @@ describe('Project - loadTasks stale recovery orchestration', () => {
 
     expect(internalTask.recoverStaleInProgressState).not.toHaveBeenCalled();
     expect(internalTask.resetContext).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Project - start recovery sequencing', () => {
+  it('runs durable recovery for every in-progress task before any stale fallback and only repairs tasks that may be marked stale', async () => {
+    const order: string[] = [];
+    const createFakeTask = (taskId: string, state: DefaultTaskState, canMarkStale: boolean) => ({
+      taskId,
+      task: { id: taskId, state },
+      durabilityManager: { clear: vi.fn() },
+      recoverDurableExecutions: vi.fn(async () => {
+        order.push(`durable:${taskId}`);
+        return canMarkStale;
+      }),
+      recoverStaleInProgressState: vi.fn(async () => {
+        order.push(`stale:${taskId}`);
+        return true;
+      }),
+    });
+
+    const staleCandidate = createFakeTask('stale-candidate', DefaultTaskState.InProgress, true);
+    const liveTask = createFakeTask('live-task', DefaultTaskState.InProgress, false);
+    const todoTask = createFakeTask('todo-task', DefaultTaskState.Todo, true);
+
+    const project = Object.create(Project.prototype) as Project;
+    Object.assign(project, {
+      baseDir: '/test/project',
+      startPromise: null,
+      tasks: new Map<string, unknown>([
+        ['stale-candidate', staleCandidate],
+        ['live-task', liveTask],
+        ['todo-task', todoTask],
+      ]),
+      customCommandManager: { start: vi.fn(() => Promise.resolve()) },
+      promptsManager: { watchProject: vi.fn(() => Promise.resolve()) },
+      agentProfileManager: { initializeForProject: vi.fn(() => Promise.resolve()) },
+      mcpConfigManager: { initializeForProject: vi.fn(() => Promise.resolve()) },
+      extensionManager: {
+        reloadProjectExtensions: vi.fn(() => Promise.resolve()),
+        dispatchEvent: vi.fn(() => Promise.resolve({})),
+      },
+      eventManager: { sendProjectStarted: vi.fn() },
+      sendInputHistoryUpdatedEvent: vi.fn(() => Promise.resolve()),
+      ensureTasksLoaded: vi.fn(() => Promise.resolve()),
+    });
+
+    await project.start();
+    await vi.waitFor(() => {
+      expect(staleCandidate.recoverStaleInProgressState).toHaveBeenCalledTimes(1);
+    });
+
+    // Durable recovery was requested for both in-progress tasks before the first stale fallback ran
+    expect(liveTask.recoverDurableExecutions).toHaveBeenCalledTimes(1);
+    expect(staleCandidate.recoverDurableExecutions).toHaveBeenCalledTimes(1);
+    const firstStaleIndex = order.findIndex((entry) => entry.startsWith('stale:'));
+    expect(order.indexOf('durable:stale-candidate')).toBeLessThan(firstStaleIndex);
+    expect(order.indexOf('durable:live-task')).toBeLessThan(firstStaleIndex);
+
+    // A task whose durable recovery refuses stale marking is never repaired
+    expect(liveTask.recoverStaleInProgressState).not.toHaveBeenCalled();
+
+    // Non in-progress tasks only clear their durable state
+    expect(todoTask.durabilityManager.clear).toHaveBeenCalledTimes(1);
+    expect(todoTask.recoverDurableExecutions).not.toHaveBeenCalled();
+    expect(todoTask.recoverStaleInProgressState).not.toHaveBeenCalled();
+    expect(staleCandidate.durabilityManager.clear).not.toHaveBeenCalled();
+    expect(liveTask.durabilityManager.clear).not.toHaveBeenCalled();
   });
 });
 
@@ -328,7 +418,9 @@ describe('Project - reloadTasksInternal live task protection', () => {
     project = Object.create(Project.prototype) as Project;
     Object.assign(project, {
       tasks,
+      deferredTasks: new Map(),
       tasksLoadingPromise: Promise.resolve(),
+      indexTaskMetadata: vi.fn(async () => undefined),
       eventManager,
     });
   });

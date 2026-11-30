@@ -14,7 +14,7 @@ import { useQuickChatStore } from '@/stores/quickChatStore';
 
 vi.mock('../MessageBar', () => ({ MessageBar: () => null }));
 vi.mock('../CopyMessageButton', () => ({ CopyMessageButton: () => null }));
-vi.mock('@/contexts/ApiContext', () => ({ useApi: () => ({}) }));
+vi.mock('@/contexts/ApiContext', () => ({ useApi: () => ({}), useOptionalApi: () => ({}), useIsReadonlyView: () => false }));
 vi.mock('@/components/common/MermaidDiagram', () => ({ MermaidDiagram: () => null }));
 vi.mock('@/components/common/DiffViewer', () => ({ DiffViewer: () => null }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));

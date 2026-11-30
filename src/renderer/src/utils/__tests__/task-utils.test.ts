@@ -35,8 +35,31 @@ describe('task-utils', () => {
       { id: '5', name: 'Orphan Subtask', updatedAt: '2026-01-14T12:00:00Z', archived: false, pinned: false, parentId: 'non-existent' },
     ];
 
+    it.each(['aBc123Ef', 'ABC123EF', '123'])('should match task IDs using query %s', (query) => {
+      const tasks = [
+        { id: 'abc123ef', name: 'First task' },
+        { id: 'def456ab', name: 'Second task' },
+      ] as TaskData[];
+
+      const sorted = getSortedVisibleTasks(tasks, defaultStates, false, query);
+
+      expect(sorted.map((task) => task.id)).toEqual(['abc123ef']);
+    });
+
+    it('should match task names as well as task IDs', () => {
+      const tasks = [
+        { id: 'abc123ef', name: 'First task' },
+        { id: 'def456ab', name: 'Fix ABC123 issue' },
+        { id: 'ghi789cd', name: 'Unrelated task' },
+      ] as TaskData[];
+
+      const sorted = getSortedVisibleTasks(tasks, defaultStates, false, 'abc123');
+
+      expect(sorted.map((task) => task.id)).toEqual(['abc123ef', 'def456ab']);
+    });
+
     it('should group subtasks under their parent tasks', () => {
-      const sorted = getSortedVisibleTasks(mockTasks as TaskData[], defaultStates, false, '', 'updatedAt');
+      const sorted = getSortedVisibleTasks(mockTasks as TaskData[], defaultStates, false, '', undefined, 'updatedAt');
 
       // Expected order:
       // 1. Parent 2 (Pinned)
@@ -54,7 +77,7 @@ describe('task-utils', () => {
         { id: '2', name: 'T2', updatedAt: '2026-01-14T11:00:00Z', pinned: false, parentId: null },
         { id: '3', name: 'T3', updatedAt: '2026-01-14T09:00:00Z', pinned: true, parentId: null },
       ];
-      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', 'updatedAt');
+      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', undefined, 'updatedAt');
       expect(sorted.map((t) => t.id)).toEqual(['3', '2', '1']);
     });
 
@@ -65,7 +88,7 @@ describe('task-utils', () => {
         { id: '3', name: 'Parent B', updatedAt: '2026-01-14T11:00:00Z', pinned: false, parentId: null },
         { id: '4', name: 'Subtask B1', updatedAt: '2026-01-14T10:30:00Z', pinned: false, parentId: '3' },
       ];
-      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', 'updatedAt');
+      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', undefined, 'updatedAt');
       // Parent A should be first because its subtask A1 (12:00) is newer than Parent B (11:00)
       expect(sorted.map((t) => t.id)).toEqual(['1', '2', '3', '4']);
     });
@@ -78,7 +101,7 @@ describe('task-utils', () => {
         { id: '4', name: 'Parent B', updatedAt: '2026-01-14T12:00:00Z', pinned: false, parentId: null },
         { id: '5', name: 'Subtask B1', updatedAt: '2026-01-14T11:00:00Z', pinned: false, parentId: '4' },
       ];
-      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', 'updatedAt');
+      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', undefined, 'updatedAt');
       // Parent A should be first because its nested subtask A1.1 (13:00) is newer than Parent B (12:00)
       expect(sorted.map((t) => t.id)).toEqual(['1', '2', '3', '4', '5']);
     });
@@ -91,7 +114,7 @@ describe('task-utils', () => {
         { id: '4', name: 'Grandchild B1', updatedAt: '2026-01-14T11:00:00Z', pinned: false, parentId: '3' },
         { id: '5', name: 'Child C', updatedAt: '2026-01-14T09:30:00Z', pinned: false, parentId: '1' },
       ];
-      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', 'updatedAt');
+      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', undefined, 'updatedAt');
       // Child B is ordered first because its grandchild (11:00) is newer than Child A (10:00)
       expect(sorted.map((t) => t.id)).toEqual(['1', '3', '4', '2', '5']);
     });
@@ -102,7 +125,7 @@ describe('task-utils', () => {
         { id: '2', name: 'Subtask A1', updatedAt: '2026-01-14T11:00:00Z', pinned: false, parentId: '1' },
         { id: '3', name: 'Parent B', updatedAt: '2026-01-14T10:00:00Z', pinned: false, parentId: null },
       ];
-      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', 'updatedAt');
+      const sorted = getSortedVisibleTasks(tasks as TaskData[], defaultStates, false, '', undefined, 'updatedAt');
       // Parent A should be first because its subtask (11:00) is newer than Parent B (10:00)
       expect(sorted.map((t) => t.id)).toEqual(['1', '2', '3']);
     });
@@ -116,7 +139,7 @@ describe('task-utils', () => {
       ];
       // When showArchived is true, all tasks should be shown
       // Subtask of archived parent (id: '2') appears as orphan since parent is filtered
-      const sorted = getSortedVisibleTasks(tasks as TaskData[], allStates, true, '', 'updatedAt');
+      const sorted = getSortedVisibleTasks(tasks as TaskData[], allStates, true, '', undefined, 'updatedAt');
       expect(sorted.map((t) => t.id)).toEqual(['3', '4', '1', '2']);
     });
 
@@ -149,7 +172,7 @@ describe('task-utils', () => {
         { id: '2', name: 'Archived Subtask', updatedAt: '2026-01-14T10:00:00Z', pinned: false, parentId: '1', archived: true },
         { id: '3', name: 'Active Subtask', updatedAt: '2026-01-14T11:00:00Z', pinned: false, parentId: '1', archived: false },
       ];
-      const sorted = getSortedVisibleTasks(tasks as TaskData[], allStates, true, '', 'updatedAt');
+      const sorted = getSortedVisibleTasks(tasks as TaskData[], allStates, true, '', undefined, 'updatedAt');
       // Should include both archived and active subtasks of active parent
       expect(sorted.map((t) => t.id)).toEqual(['1', '3', '2']);
     });
@@ -212,6 +235,36 @@ describe('task-utils', () => {
       const taskItems = flattened.filter((item) => item.type === 'task');
       expect(taskItems.length).toBe(1);
       expect(taskItems[0].id).toBe('1');
+    });
+
+    it('should separate tasks with the same month and day from different years into distinct groups in order', () => {
+      const currentYear = new Date().getFullYear();
+      const previousYear = currentYear - 1;
+      // Pick Jan 15 (or Feb 15 if today/yesterday happens to be around Jan 15)
+      const now = new Date();
+      const targetMonth = now.getMonth() === 0 && (now.getDate() === 15 || now.getDate() === 16) ? 1 : 0;
+
+      const thisYearSameDay = new Date(currentYear, targetMonth, 15, 12, 0, 0).toISOString();
+      const thisYearEarlier = new Date(currentYear, targetMonth, 10, 12, 0, 0).toISOString();
+      const lastYearSameDay = new Date(previousYear, targetMonth, 15, 12, 0, 0).toISOString();
+
+      const tasks: Partial<TaskData>[] = [
+        { id: 'this-year', name: 'This Year Task', updatedAt: thisYearSameDay, pinned: false, parentId: null },
+        { id: 'this-year-earlier', name: 'Earlier This Year Task', updatedAt: thisYearEarlier, pinned: false, parentId: null },
+        { id: 'last-year', name: 'Last Year Task', updatedAt: lastYearSameDay, pinned: false, parentId: null },
+      ];
+
+      const flattened = flattenTasksForVirtualization(tasks as TaskData[], new Set(), defaultStates, false, '');
+      const monthLabel = new Intl.DateTimeFormat(undefined, { month: 'short' }).format(new Date(currentYear, targetMonth, 15));
+
+      expect(flattened).toEqual([
+        { type: 'header', id: `date-${monthLabel} 15`, title: `${monthLabel} 15` },
+        { type: 'task', id: 'this-year', task: expect.any(Object), level: 0 },
+        { type: 'header', id: `date-${monthLabel} 10`, title: `${monthLabel} 10` },
+        { type: 'task', id: 'this-year-earlier', task: expect.any(Object), level: 0 },
+        { type: 'header', id: `date-${monthLabel} 15, ${previousYear}`, title: `${monthLabel} 15, ${previousYear}` },
+        { type: 'task', id: 'last-year', task: expect.any(Object), level: 0 },
+      ]);
     });
   });
 });

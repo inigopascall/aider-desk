@@ -7,16 +7,19 @@ import { parseMessageContent } from '@/components/message/utils';
 export const useParsedContent = (
   baseDir: string,
   content: string | null | undefined,
-  allFiles: string[],
+  allFiles: string[] | ReadonlySet<string>,
   renderMarkdown?: boolean,
   renderThinking?: boolean,
   reasoning?: string | null,
-  highlightedChats?: QuickChat[],
+  taskId?: string,
+  highlightedChats: QuickChat[] = [],
 ) => {
+  const allFilesSet = useMemo(() => (allFiles instanceof Set ? allFiles : new Set(allFiles)), [allFiles]);
+
   return useMemo(() => {
     if (!content && !reasoning) {
       return null;
     }
-    return parseMessageContent(baseDir, content || '', allFiles, renderMarkdown, renderThinking, reasoning, highlightedChats);
-  }, [baseDir, content, reasoning, renderMarkdown, renderThinking, allFiles, highlightedChats]);
+    return parseMessageContent(baseDir, content || '', allFilesSet, renderMarkdown, renderThinking, reasoning, taskId, highlightedChats);
+  }, [baseDir, content, reasoning, renderMarkdown, renderThinking, allFilesSet, taskId, highlightedChats]);
 };

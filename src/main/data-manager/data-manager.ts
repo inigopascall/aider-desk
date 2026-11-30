@@ -1,9 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
+import { performance } from 'node:perf_hooks';
 
 import { UsageReportData, UsageDataRow } from '@common/types';
 
 import logger from '@/logger';
-import { DB_FILE_PATH } from '@/constants';
+import { DB_FILE_PATH, DB_JOURNAL_MODE, DB_SYNCHRONOUS } from '@/constants';
+import { isDiagnosticsEnabled, recordDbWrite } from '@/diagnostics';
 
 /**
  * messages.timestamp stores UTC text in SQLite's CURRENT_TIMESTAMP format
@@ -29,6 +31,21 @@ export class DataManager {
     // Initialize the database connection.
     // The verbose option logs all SQL statements to the console, which is useful for debugging.
     this.db = new DatabaseSync(DB_FILE_PATH);
+
+    // WAL mode keeps readers from blocking the single synchronous writer and avoids the
+    // per-commit rollback-journal create/fsync/delete cycle. synchronous=NORMAL drops the
+    // per-commit fsync (checkpoints still fsync), which is safe in WAL: committed
+    // transactions survive application crashes and the database cannot corrupt; only the
+    // last few transactions may be lost on OS crash/power loss, which the agent-execution
+    // journal's checkpoint/replay recovery already tolerates.
+    //
+    // Both pragmas are overridable (AIDER_DESK_DB_JOURNAL_MODE / AIDER_DESK_DB_SYNCHRONOUS)
+    // for diagnostics only, e.g. reverting to DELETE/FULL to approximate slow-I/O platforms.
+    // The values are validated against an allowlist in constants before reaching here.
+    this.db.exec(`PRAGMA journal_mode = ${DB_JOURNAL_MODE}`);
+    this.db.exec(`PRAGMA synchronous = ${DB_SYNCHRONOUS}`);
+    this.db.exec('PRAGMA busy_timeout = 5000');
+    logger.info('Database pragmas applied', { journalMode: DB_JOURNAL_MODE, synchronous: DB_SYNCHRONOUS });
   }
 
   public init() {
@@ -58,6 +75,7 @@ export class DataManager {
           prompt_context_id TEXT NOT NULL,
           state_json TEXT NOT NULL,
           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          heartbeat_at DATETIME,
           PRIMARY KEY (project, task_id, prompt_context_id)
         );
 
@@ -91,6 +109,63 @@ export class DataManager {
       this.db.exec('ALTER TABLE messages ADD COLUMN task_id TEXT');
       logger.info("Added 'task_id' column to 'messages' table");
     }
+
+    const journalColumns = this.db.prepare('PRAGMA table_info(agent_execution_journal)').all() as { name: string }[];
+    if (!journalColumns.some((column) => column.name === 'heartbeat_at')) {
+      this.db.exec('ALTER TABLE agent_execution_journal ADD COLUMN heartbeat_at DATETIME');
+      logger.info("Added 'heartbeat_at' column to 'agent_execution_journal' table");
+    }
+  }
+
+  public getAgentExecutions(project: string, taskId: string): string[] {
+    const rows = this.db.prepare('SELECT state_json FROM agent_execution_journal WHERE project = ? AND task_id = ?').all(project, taskId) as {
+      state_json: string;
+    }[];
+    return rows.map((row) => row.state_json);
+  }
+
+  public saveAgentExecution(project: string, taskId: string, promptContextId: string, state: string): void {
+    const start = isDiagnosticsEnabled() ? performance.now() : 0;
+    this.db
+      .prepare(
+        `INSERT INTO agent_execution_journal (project, task_id, prompt_context_id, state_json)
+      VALUES (?, ?, ?, ?) ON CONFLICT(project, task_id, prompt_context_id)
+      DO UPDATE SET state_json = excluded.state_json, updated_at = CURRENT_TIMESTAMP`,
+      )
+      .run(project, taskId, promptContextId, state);
+    if (start) {
+      recordDbWrite('agent_execution', state.length, performance.now() - start);
+    }
+  }
+
+  public touchAgentExecutions(project: string, taskId: string): void {
+    this.db.prepare('UPDATE agent_execution_journal SET heartbeat_at = CURRENT_TIMESTAMP WHERE project = ? AND task_id = ?').run(project, taskId);
+  }
+
+  public getAgentHeartbeatAt(project: string, taskId: string): Map<string, number> {
+    const rows = this.db
+      .prepare('SELECT prompt_context_id, heartbeat_at FROM agent_execution_journal WHERE project = ? AND task_id = ?')
+      .all(project, taskId) as { prompt_context_id: string; heartbeat_at: string | null }[];
+    return new Map(
+      rows.filter((row) => row.heartbeat_at !== null).map((row) => [row.prompt_context_id, new Date(row.heartbeat_at!.replace(' ', 'T') + 'Z').getTime()]),
+    );
+  }
+
+  public deleteAgentExecution(project: string, taskId: string, promptContextId: string): void {
+    this.db.prepare('DELETE FROM agent_execution_journal WHERE project = ? AND task_id = ? AND prompt_context_id = ?').run(project, taskId, promptContextId);
+  }
+
+  public cleanupAgentExecutions(project: string, retainedTaskIds: string[]): number {
+    const retainedTasks = new Set(retainedTaskIds);
+    const journalTasks = this.db.prepare('SELECT DISTINCT task_id FROM agent_execution_journal WHERE project = ?').all(project) as { task_id: string }[];
+    const deleteTaskExecutions = this.db.prepare('DELETE FROM agent_execution_journal WHERE project = ? AND task_id = ?');
+    let deleted = 0;
+    for (const { task_id: taskId } of journalTasks) {
+      if (!retainedTasks.has(taskId)) {
+        deleted += Number(deleteTaskExecutions.run(project, taskId).changes);
+      }
+    }
+    return deleted;
   }
 
   /**
@@ -103,27 +178,6 @@ export class DataManager {
    * @param usageReport The usage report data.
    * @param content The content of the message.
    */
-  public getAgentExecutions(project: string, taskId: string): string[] {
-    const rows = this.db.prepare('SELECT state_json FROM agent_execution_journal WHERE project = ? AND task_id = ?').all(project, taskId) as {
-      state_json: string;
-    }[];
-    return rows.map((row) => row.state_json);
-  }
-
-  public saveAgentExecution(project: string, taskId: string, promptContextId: string, state: string): void {
-    this.db
-      .prepare(
-        `INSERT INTO agent_execution_journal (project, task_id, prompt_context_id, state_json)
-      VALUES (?, ?, ?, ?) ON CONFLICT(project, task_id, prompt_context_id)
-      DO UPDATE SET state_json = excluded.state_json, updated_at = CURRENT_TIMESTAMP`,
-      )
-      .run(project, taskId, promptContextId, state);
-  }
-
-  public deleteAgentExecution(project: string, taskId: string, promptContextId: string): void {
-    this.db.prepare('DELETE FROM agent_execution_journal WHERE project = ? AND task_id = ? AND prompt_context_id = ?').run(project, taskId, promptContextId);
-  }
-
   public saveMessage(
     id: string,
     type: 'tool' | 'assistant',
@@ -153,6 +207,8 @@ export class DataManager {
         message_content_json: content,
       });
 
+      const contentJson = JSON.stringify(content);
+      const start = isDiagnosticsEnabled() ? performance.now() : 0;
       this.db
         .prepare(sql)
         .run(
@@ -166,8 +222,11 @@ export class DataManager {
           usageReport?.cacheWriteTokens ?? null,
           usageReport?.cacheReadTokens ?? null,
           usageReport?.messageCost ?? null,
-          JSON.stringify(content),
+          contentJson,
         );
+      if (start) {
+        recordDbWrite('message', contentJson.length, performance.now() - start);
+      }
     } catch (error) {
       logger.error('Failed to save message:', error);
     }

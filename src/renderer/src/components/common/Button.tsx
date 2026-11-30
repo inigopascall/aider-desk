@@ -1,4 +1,4 @@
-import { ReactNode, MouseEvent } from 'react';
+import { ReactNode, MouseEvent, ButtonHTMLAttributes, Ref } from 'react';
 import { twMerge } from 'tailwind-merge';
 
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -7,7 +7,8 @@ export type ButtonVariant = 'contained' | 'text' | 'outline';
 export type ButtonColor = 'primary' | 'secondary' | 'tertiary' | 'danger';
 export type ButtonSize = 'sm' | 'md' | 'xs';
 
-type Props = {
+type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'color' | 'onClick'> & {
+  ref?: Ref<HTMLButtonElement>;
   children: ReactNode;
   onClick?: (e: MouseEvent<HTMLButtonElement>) => void;
   variant?: ButtonVariant;
@@ -62,37 +63,37 @@ export const Button = ({
   type = 'button',
   title,
   tooltip,
+  ref,
+  ...buttonProps
 }: Props) => {
-  const renderButton = () => {
-    const baseColorClasses = disabled
-      ? 'bg-bg-tertiary-strong text-text-muted cursor-not-allowed hover:bg-bg-tertiary-strong hover:text-text-muted'
-      : colorClasses[color][variant];
+  const baseColorClasses = disabled
+    ? 'bg-bg-tertiary-strong text-text-muted cursor-not-allowed hover:bg-bg-tertiary-strong hover:text-text-muted'
+    : colorClasses[color][variant];
 
-    const baseSizeClasses = sizeClasses[size];
+  const baseSizeClasses = sizeClasses[size];
 
-    const borderClass = variant === 'outline' && !disabled ? 'border' : '';
+  const borderClass = variant === 'outline' && !disabled ? 'border' : '';
 
-    return (
-      <button
-        type={type}
-        onClick={onClick}
-        disabled={disabled}
-        autoFocus={autoFocus}
-        title={title}
-        className={twMerge(
-          'flex items-center space-x-1 rounded-lg font-medium transition-colors select-none',
-          borderClass,
-          baseColorClasses,
-          baseSizeClasses,
-          className,
-        )}
-      >
-        {children}
-      </button>
-    );
-  };
-
-  const button = renderButton();
+  const button = (
+    <button
+      {...buttonProps}
+      ref={ref}
+      type={type}
+      onClick={onClick}
+      disabled={disabled}
+      autoFocus={autoFocus}
+      title={title}
+      className={twMerge(
+        'flex items-center space-x-1 rounded-lg font-medium transition-colors select-none',
+        borderClass,
+        baseColorClasses,
+        baseSizeClasses,
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
 
   if (tooltip) {
     return (

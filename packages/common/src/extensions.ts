@@ -5,12 +5,15 @@ import {
   CommandArgument,
   CommandsData,
   ConnectorMessage,
+  ContextAssistantMessage,
   ContextFile,
   ContextMemoryMode,
   ContextMessage,
+  ContextToolMessage,
   CreateTaskParams,
   CustomCommand,
   InvocationMode,
+  InputPromptData,
   JSONValue,
   McpServerConfig,
   MemoryEntry,
@@ -32,6 +35,7 @@ import {
   ResponseCompletedData,
   SettingsData,
   TaskData,
+  TaskStateDefinition,
   SwitchToLocalOptions,
   SwitchToWorktreeOptions,
   TodoItem,
@@ -42,15 +46,59 @@ import {
   UsageReportData,
   VoiceSession,
   UncommittedFiles,
+  Worktree,
 } from '@common/types';
 
 export { AutonomyMode, ContextMemoryMode, InvocationMode, OS, ToolApprovalState, ToolRecoveryMode };
 export type { ModelCallSettings, ModelCallTimeout, Reasoning, SwitchToLocalOptions, SwitchToWorktreeOptions, UncommittedFiles };
 
-export type AgentStepResult = unknown;
-export type { ModeDefinition };
+export interface ContextGenerationOptions {
+  abortSignal?: AbortSignal;
+  maxOutputTokens?: number;
+}
 
-export const AIDER_DESK_EXTENSIONS_REPO_URL = 'https://github.com/hotovo/aider-desk/tree/main/packages/extensions/extensions/';
+export interface ContextGenerationUsage {
+  inputTokens: number | undefined;
+  outputTokens: number | undefined;
+  totalTokens: number | undefined;
+  inputTokenDetails: {
+    noCacheTokens: number | undefined;
+    cacheReadTokens: number | undefined;
+    cacheWriteTokens: number | undefined;
+  };
+  outputTokenDetails: {
+    textTokens: number | undefined;
+    reasoningTokens: number | undefined;
+  };
+  raw?: unknown;
+}
+
+export interface ContextGenerationResult<T> {
+  output: T;
+  usage: ContextGenerationUsage;
+  providerMetadata?: unknown;
+  finishReason: string;
+}
+
+export type AgentStepResult = unknown;
+export type { ModeDefinition, TaskStateDefinition };
+
+export const AIDER_DESK_EXTENSIONS_REPO_URL = 'https://github.com/magiksoft/aider-desk/tree/main/packages/extensions/extensions/';
+
+// Known community extension repositories. Extensions served from these URLs are classified as "community"
+// in the extensions UI. User-added repositories not listed here are classified as "custom".
+export const AIDER_DESK_COMMUNITY_EXTENSIONS_REPO_URLS: string[] = ['https://github.com/magiksoft/aiderdesk-community-extensions'];
+
+/**
+ * Returns the full list of extension repositories: the official repo, the known community
+ * repos, and the user-added custom repos stored in settings. Official and community repos
+ * are never stored in settings — they are merged in at read time.
+ */
+export const getExtensionRepositories = (settings?: Pick<SettingsData, 'extensions'>): string[] => [
+  AIDER_DESK_EXTENSIONS_REPO_URL,
+  ...AIDER_DESK_COMMUNITY_EXTENSIONS_REPO_URLS,
+  ...(settings?.extensions?.customRepositories ?? []),
+];
 
 export interface ResponseMessage {
   id: string;
@@ -240,6 +288,7 @@ export type UIComponentPlacement =
   | 'task-state-actions'
   | 'task-state-actions-all'
   | 'task-sidebar-item-badges'
+  | 'workspace-section'
   | 'welcome-page'
   | 'task-floating'
   | 'project-floating'
@@ -302,11 +351,32 @@ export interface MessageFilter {
  */
 export type UIComponent = object;
 
+/** Props accepted by the extension-exposed ui.ModelSelector wrapper. */
+export interface ModelSelectorProps {
+  className?: string;
+  selectedModelId?: string | null;
+  onChange: (model: Model | null) => void;
+  /** Overrides the core catalog, including favorites. An empty array allows no models. */
+  models?: Model[];
+  /** Overrides provider labels and disabled state; defaults to core providers. */
+  providers?: ProviderProfile[];
+  /** Controlled provider-qualified IDs. When supplied (even empty), core favorites are never changed. */
+  preferredModels?: string[];
+  /** Receives the next complete controlled list; the extension must update its props and persist it. */
+  onPreferredModelsChange?: (preferredModels: string[]) => void;
+  popupPlacement?: 'top' | 'bottom';
+  labelOnNull?: string;
+  /** Suppresses selection-driven favorite updates, not explicit removal. */
+  skipPreferredModelsUpdate?: boolean;
+  usePortal?: boolean;
+}
+
 /**
  * Common UI components available to extension JSX components
  */
 export interface UIComponents {
   Button: UIComponent;
+  SplitButton: UIComponent;
   Checkbox: UIComponent;
   Input: UIComponent;
   Select: UIComponent;
@@ -317,6 +387,7 @@ export interface UIComponents {
   Slider: UIComponent;
   DatePicker: UIComponent;
   Chip: UIComponent;
+  /** Accepts ModelSelectorProps at runtime. */
   ModelSelector: UIComponent;
   Tooltip: UIComponent;
   LoadingOverlay: UIComponent;
@@ -402,6 +473,20 @@ export interface TaskPreparedEvent {
 /** Event payload for task initialization events */
 export interface TaskInitializedEvent {
   readonly task: TaskData;
+}
+
+export interface WorktreeCreatedEvent {
+  readonly task: TaskData;
+  readonly worktree: Worktree;
+}
+
+export interface WorktreeMergedEvent {
+  readonly task: TaskData;
+  readonly worktree: Worktree;
+  readonly targetPath: string;
+  readonly targetBranch?: string;
+  readonly squash: boolean;
+  readonly includeUncommitted: boolean;
 }
 
 /** Event payload for task closed events */
@@ -496,10 +581,25 @@ export interface AgentStepStartedEvent {
 export interface AgentStepFinishedEvent {
   readonly mode: Mode;
   readonly agentProfile: AgentProfile;
+  readonly providerId: string;
+  readonly model: string;
   readonly currentResponseId: string;
-  readonly stepResult: AgentStepResult;
-  finishReason: 'stop' | 'length' | 'content-filter' | 'tool-calls' | 'error' | 'other';
+  readonly iterationCount: number;
+  readonly retryCount: number;
+  /** Present when the step completed and produced a result; undefined when the step failed before completing. */
+  readonly stepResult?: AgentStepResult;
+  /** Present when the step failed with a model or stream error. */
+  readonly error?: unknown;
+  /** True if text or reasoning output was emitted during this step. */
+  readonly hasOutput?: boolean;
+  /** True if any tool input or execution started during this step. */
+  readonly hasToolCalls?: boolean;
+  finishReason: 'stop' | 'length' | 'content-filter' | 'tool-calls' | 'error' | 'other' | 'interrupted';
   responseMessages: ContextMessage[];
+  /** Override loop continuation: true forces another iteration (including retrying an error step), false stops the run. */
+  continue?: boolean;
+  /** Optional replacement model in 'provider-profile-id/model-id' format for subsequent steps in this run. */
+  modelId?: string;
 }
 
 /** Event payload for stored-context to model-message transformations. */
@@ -550,12 +650,32 @@ export interface ToolCalledEvent {
   output?: unknown;
 }
 
+/** Ephemeral execution configuration, dispatched after bash approval. Never persisted in tool history. */
+export interface BashExecutionEvent {
+  readonly toolCallId: string;
+  readonly command: string;
+  readonly cwd: string;
+  readonly shell: string;
+  readonly abortSignal?: AbortSignal;
+  /** Trusted shell setup run after shell initialization, never added to persisted command arguments. */
+  commandPrefix?: string;
+  env: Record<string, string | undefined>;
+  /** Register cleanup before allocating resources; runs on completion, failure, cancellation or timeout. */
+  readonly addCleanup: (cleanup: () => void | Promise<void>) => void;
+}
+
+export interface ExtensionInputResponse {
+  value: string | null;
+  rememberSession: boolean;
+}
+
 /** Event payload for tool finished events */
 export interface ToolFinishedEvent {
   readonly toolCallId: string;
   readonly toolName: string;
   readonly agentProfile: AgentProfile;
   readonly input: Record<string, unknown> | undefined;
+  readonly abortSignal?: AbortSignal;
   output: unknown;
 }
 
@@ -839,6 +959,14 @@ export interface TaskContext {
   addContextMessage(message: ContextMessage, updateContextInfo?: boolean): Promise<void>;
 
   /**
+   * Activate a user-invocable skill using core validation and content loading.
+   * Persists its assistant/tool messages and updates the UI. Returns null if already active.
+   * Extensions owning the agent loop should call this after persisting the user message
+   * for each name in AgentStartedEvent.skillsToActivate and pass the content to their agent.
+   */
+  activateSkill(skillName: string): Promise<[ContextAssistantMessage, ContextToolMessage] | null>;
+
+  /**
    * Remove a specific message from the context by its ID.
    * Reloads connector messages and updates context info after removal.
    * @param messageId - The unique identifier of the message to remove
@@ -939,6 +1067,15 @@ export interface TaskContext {
    * @returns Absolute filesystem path to the task's working directory
    */
   getTaskDir(): string;
+
+  /**
+   * Get the directory where this task's data is stored.
+   * This is `<project base dir>/.aider-desk/tasks/<task id>` and is independent of the
+   * task's working directory (worktree or project dir), so files saved here never
+   * pollute the working repository.
+   * @returns Absolute filesystem path to the task's data directory
+   */
+  getTaskDataDir(): string;
 
   /**
    * Get a list of files that can be added to the task's context.
@@ -1132,6 +1269,16 @@ export interface TaskContext {
    */
   generateObject<T = unknown>(modelId: string, systemPrompt: string, prompt: string, schema: z.ZodType<T>): Promise<T | undefined>;
 
+  /**
+   * Generate one response from a snapshot of the task's current prepared context and selected agent profile.
+   * Retains tool definitions with toolChoice none; never executes tools or persists the generated messages.
+   * Does not reproduce transient overrides from an earlier agent execution. Cache reuse is provider-dependent.
+   */
+  generateTextFromContext(prompt: string, options?: ContextGenerationOptions): Promise<ContextGenerationResult<string>>;
+
+  /** Generate structured output from task context with the same read-only semantics as generateTextFromContext. */
+  generateObjectFromContext<T>(prompt: string, schema: z.ZodType<T>, options?: ContextGenerationOptions): Promise<ContextGenerationResult<T>>;
+
   // User Interaction
 
   /**
@@ -1148,10 +1295,12 @@ export interface TaskContext {
   /**
    * Send a log message to the UI via the event manager.
    * Log messages appear in the task's message stream as informational, error, or warning entries.
+   * Persistent log messages are also saved to the task context and survive page reloads, compaction, or restart.
    * @param level - Severity level: 'info', 'error', or 'warning'
    * @param message - The log message text
+   * @param persistent - If true, the message is persisted in the task context (not sent to the AI)
    */
-  addLogMessage(level: 'info' | 'error' | 'warning', message?: string): void;
+  addLogMessage(level: 'info' | 'error' | 'warning', message?: string, persistent?: boolean): void;
 
   /**
    * Show or update a loading indicator in the task's UI.
@@ -1607,6 +1756,9 @@ export interface ExtensionContext {
    */
   log(message: string, type?: 'info' | 'error' | 'warn' | 'debug'): void;
 
+  /** Request masked or plain input outside conversation history. Null means cancelled or timed out. */
+  requestInput(prompt: Omit<InputPromptData, 'id'>, signal?: AbortSignal): Promise<ExtensionInputResponse>;
+
   /**
    * Get the current project directory path.
    * Only available when the context is created within a project scope (e.g., event handlers,
@@ -1698,6 +1850,9 @@ export interface ExtensionContext {
    * No-op if the EventManager is not available.
    */
   triggerUIComponentsReload(): void;
+
+  /** Re-fetch task-state definitions in this context's project, or all projects for a global context. */
+  triggerTaskStatesRefresh(): void;
 
   /**
    * Open a URL in the specified target.
@@ -1917,6 +2072,14 @@ export interface Extension {
   getSkills?(context: ExtensionContext): SkillDefinition[];
 
   /**
+   * Additional project-scoped task states. Built-in IDs cannot be overridden.
+   * Colors must be hex (#RGB, #RGBA, #RRGGBB, #RRGGBBAA); priority is finite and sorts ascending.
+   * IDs must match [A-Za-z0-9][A-Za-z0-9_-]*; names must be non-empty and trimmed.
+   * Call triggerTaskStatesRefresh() after changing definitions outside saveConfigData().
+   */
+  getTaskStates?(context: ExtensionContext): TaskStateDefinition[];
+
+  /**
    * Called when a user updates an extension-provided agent profile
    * Extension should persist the updated profile and return it from future getAgents() calls
    * @param context - Extension context (no project available for global operations)
@@ -2039,6 +2202,14 @@ export interface Extension {
    */
   onTaskDeleted?(event: TaskDeletedEvent, context: ExtensionContext): Promise<void | Partial<TaskDeletedEvent>>;
 
+  // Worktree Events
+
+  /** Called after a new worktree, symlinks, and the configured post-create command are ready. Not called for reused worktrees. */
+  onWorktreeCreated?(event: WorktreeCreatedEvent, context: ExtensionContext): Promise<void>;
+
+  /** Called after a successful merge, before source worktree cleanup. targetBranch is provided for merges to a project branch. */
+  onWorktreeMerged?(event: WorktreeMergedEvent, context: ExtensionContext): Promise<void>;
+
   // Project Events
 
   /**
@@ -2096,7 +2267,8 @@ export interface Extension {
   onAgentStepStarted?(event: AgentStepStartedEvent, context: ExtensionContext): Promise<void | Partial<AgentStepStartedEvent>>;
 
   /**
-   * Called after each agent step completes
+   * Called after each agent step completes or fails with a model/stream error.
+   * Return `continue` to control loop continuation or `modelId` ('provider-profile-id/model-id') to switch models for subsequent steps.
    * @returns void or partial event
    */
   onAgentStepFinished?(event: AgentStepFinishedEvent, context: ExtensionContext): Promise<void | Partial<AgentStepFinishedEvent>>;
@@ -2151,6 +2323,9 @@ export interface Extension {
    * @returns void or partial event to modify tool call
    */
   onToolCalled?(event: ToolCalledEvent, context: ExtensionContext): Promise<void | Partial<ToolCalledEvent>>;
+
+  /** Configure a single approved Power bash execution. Handler errors prevent execution. */
+  onBashExecution?(event: BashExecutionEvent, context: ExtensionContext): Promise<void | Partial<BashExecutionEvent>>;
 
   /**
    * Called after tool execution completes

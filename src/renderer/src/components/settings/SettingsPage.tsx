@@ -1,4 +1,4 @@
-import { McpServersData, ProjectData, ProviderProfile, SettingsData, getRepositoryMappingsSettings } from '@common/types';
+import { AiderSettingsData, McpServersData, ProjectData, ProviderProfile, SettingsData, getRepositoryMappingsSettings } from '@common/types';
 import { extractIpcErrorMessage } from '@common/utils';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isEqual } from 'lodash';
@@ -39,6 +39,14 @@ export const SettingsPage = ({ onClose, initialPageId, initialOptions, openProje
   const [originalWorkflowsByProject, setOriginalWorkflowsByProject] = useState<Record<string, string[]>>({});
   const [outlineRulesByProject, setOutlineRulesByProject] = useState<Record<string, string[]>>({});
   const [originalOutlineRulesByProject, setOriginalOutlineRulesByProject] = useState<Record<string, string[]>>({});
+  const [aiderProjectOverrides, setAiderProjectOverrides] = useState<Record<string, Partial<AiderSettingsData>>>(() =>
+    Object.fromEntries((openProjects ?? []).map((project) => [project.baseDir, project.settings.aider ?? {}])),
+  );
+  const [originalAiderProjectOverrides, setOriginalAiderProjectOverrides] = useState(aiderProjectOverrides);
+
+  const handleAiderProjectOverridesChange = (baseDir: string, overrides: Partial<AiderSettingsData>) => {
+    setAiderProjectOverrides((current) => ({ ...current, [baseDir]: overrides }));
+  };
 
   const [mcpServers, setMcpServers] = useState<McpServersData>({ global: {}, projectServers: {} });
   const [originalMcpServers, setOriginalMcpServers] = useState<McpServersData>({ global: {}, projectServers: {} });
@@ -78,6 +86,33 @@ export const SettingsPage = ({ onClose, initialPageId, initialOptions, openProje
 
     void loadMcpServers();
   }, [api]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadProjectOverrides = async () => {
+      try {
+        const overrides = Object.fromEntries(
+          await Promise.all(
+            (openProjects ?? []).map(async (project) => {
+              const projectSettings = await api.getProjectSettings(project.baseDir);
+              return [project.baseDir, projectSettings.aider ?? {}];
+            }),
+          ),
+        );
+        if (!cancelled) {
+          setAiderProjectOverrides(overrides);
+          setOriginalAiderProjectOverrides(overrides);
+        }
+      } catch (error) {
+        // eslint-disable-next-line no-console
+        console.error('Failed to load project Aider settings:', error);
+      }
+    };
+    void loadProjectOverrides();
+    return () => {
+      cancelled = true;
+    };
+  }, [api, openProjects]);
 
   useEffect(() => {
     setAgentProfiles(originalAgentProfiles);
@@ -125,7 +160,16 @@ export const SettingsPage = ({ onClose, initialPageId, initialOptions, openProje
     const workflowsChanged = !isEqual(workflowsByProject, originalWorkflowsByProject);
     const mcpServersChanged = !isEqual(mcpServers, originalMcpServers);
     const outlineRulesChanged = !isEqual(outlineRulesByProject, originalOutlineRulesByProject);
-    return settingsChanged || agentProfilesChanged || providersChanged || workflowsChanged || outlineRulesChanged || mcpServersChanged;
+    const aiderProjectOverridesChanged = !isEqual(aiderProjectOverrides, originalAiderProjectOverrides);
+    return (
+      settingsChanged ||
+      agentProfilesChanged ||
+      providersChanged ||
+      workflowsChanged ||
+      outlineRulesChanged ||
+      mcpServersChanged ||
+      aiderProjectOverridesChanged
+    );
   }, [
     localSettings,
     originalSettings,
@@ -139,6 +183,8 @@ export const SettingsPage = ({ onClose, initialPageId, initialOptions, openProje
     originalOutlineRulesByProject,
     mcpServers,
     originalMcpServers,
+    aiderProjectOverrides,
+    originalAiderProjectOverrides,
   ]);
 
   const handleCancel = useCallback(() => {
@@ -164,6 +210,7 @@ export const SettingsPage = ({ onClose, initialPageId, initialOptions, openProje
     setProviders(originalProviders);
     setWorkflowsByProject(originalWorkflowsByProject);
     setOutlineRulesByProject(originalOutlineRulesByProject);
+    setAiderProjectOverrides(originalAiderProjectOverrides);
     setMcpServers(originalMcpServers);
     onClose();
   }, [
@@ -175,6 +222,7 @@ export const SettingsPage = ({ onClose, initialPageId, initialOptions, openProje
     originalProviders,
     originalWorkflowsByProject,
     originalOutlineRulesByProject,
+    originalAiderProjectOverrides,
     originalMcpServers,
     onClose,
   ]);
@@ -238,6 +286,29 @@ export const SettingsPage = ({ onClose, initialPageId, initialOptions, openProje
       // eslint-disable-next-line no-console
       console.error('Failed to save outline rules:', error);
       errors.push({ stage: 'outline rules', message: extractIpcErrorMessage(error) });
+    }
+
+    // Save per-project Aider setting overrides.
+    try {
+      const savedOverrides = { ...originalAiderProjectOverrides };
+      for (const [baseDir, overrides] of Object.entries(aiderProjectOverrides)) {
+        if (isEqual(overrides, originalAiderProjectOverrides[baseDir])) {
+          continue;
+        }
+        try {
+          await api.patchProjectSettings(baseDir, { aider: overrides });
+          savedOverrides[baseDir] = overrides;
+        } catch (error) {
+          // eslint-disable-next-line no-console
+          console.error('Failed to save project Aider settings:', error);
+          errors.push({ stage: `Aider settings (${baseDir})`, message: extractIpcErrorMessage(error) });
+        }
+      }
+      setOriginalAiderProjectOverrides(savedOverrides);
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.error('Failed to save project Aider settings:', error);
+      errors.push({ stage: 'Aider settings', message: extractIpcErrorMessage(error) });
     }
 
     // Save MCP server changes.
@@ -383,6 +454,8 @@ export const SettingsPage = ({ onClose, initialPageId, initialOptions, openProje
                 return { ...prev, [baseDir]: next };
               });
             }}
+            aiderProjectOverrides={aiderProjectOverrides}
+            onAiderProjectOverridesChange={handleAiderProjectOverridesChange}
             providers={providers}
             setProviders={setProviders}
             onShowLogs={onShowLogs}

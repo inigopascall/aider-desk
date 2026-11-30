@@ -33,10 +33,9 @@ import QuickChatApi from '@/quick-chat/quick-chat-api';
 import { isDev, isElectron } from '@/app';
 import { PythonDependenciesInstaller } from '@/python-dependencies-installer';
 import { createCorsOriginValidator } from '@/server/cors';
-import { createStaticGzipMiddleware } from '@/server/static-compression';
 import { createJsonGzipMiddleware } from '@/server/json-compression';
-
-const REQUEST_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+import { serveRendererAssets } from '@/server/renderer-assets';
+import { requestTimeoutMiddleware } from '@/server/request-timeout';
 
 export class ServerController {
   private readonly app = express();
@@ -71,22 +70,6 @@ export class ServerController {
         error: 'Server is not started. Enable the server in your AiderDesk -> Settings -> Server.',
       });
     }
-  }
-
-  private timeoutMiddleware(req: Request, res: Response, next: NextFunction): void {
-    // Skip timeout for SSE responses (Accept: text/event-stream)
-    if (req.accepts('text/event-stream')) {
-      next();
-      return;
-    }
-
-    req.setTimeout(REQUEST_TIMEOUT_MS, () => {
-      res.status(504).json({ error: 'Request timeout' });
-    });
-    res.setTimeout(REQUEST_TIMEOUT_MS, () => {
-      res.status(504).json({ error: 'Response timeout' });
-    });
-    next();
   }
 
   private basicAuthMiddleware(req: Request, res: Response, next: NextFunction): void {
@@ -165,7 +148,7 @@ export class ServerController {
     new MemoryApi(this.eventsHandler).registerRoutes(apiRouter);
     new VoiceApi(this.eventsHandler).registerRoutes(apiRouter);
     new TerminalApi(this.eventsHandler).registerRoutes(apiRouter);
-    new ExtensionsApi(this.eventsHandler).registerRoutes(apiRouter);
+    new ExtensionsApi(this.eventsHandler, this.projectManager).registerRoutes(apiRouter);
     new SkillsApi(this.eventsHandler).registerRoutes(apiRouter);
     new TaskNavigationApi().registerRoutes(apiRouter);
     new QuickChatApi().registerRoutes(apiRouter);
@@ -186,7 +169,7 @@ export class ServerController {
     this.app.use(this.serverGuardMiddleware.bind(this));
 
     // Set timeout for all requests
-    this.app.use(this.timeoutMiddleware.bind(this));
+    this.app.use(requestTimeoutMiddleware);
 
     // Add Basic Auth
     this.app.use(this.basicAuthMiddleware.bind(this));
@@ -207,8 +190,7 @@ export class ServerController {
           : path.join(__dirname, process.env.AIDER_DESK_RENDERER_DIR)
         : path.join(__dirname, '../renderer');
 
-      this.app.use(createStaticGzipMiddleware(rendererDir));
-      this.app.use(express.static(rendererDir));
+      this.app.use(serveRendererAssets(rendererDir));
       // Handle SPA routing: serve index.html for non-API routes
       this.app.get('*', (req, res) => {
         if (this.isReadonlyMode && req.path !== '/') {

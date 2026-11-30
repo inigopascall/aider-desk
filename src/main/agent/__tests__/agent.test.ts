@@ -42,7 +42,8 @@ const {
   mockParsePartialJson: vi.fn(),
 }));
 
-vi.mock('ai', () => ({
+vi.mock('ai', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('ai')>()),
   streamText: mockStreamText,
   generateText: mockGenerateText,
   smoothStream: mockSmoothStream,
@@ -68,7 +69,7 @@ import path from 'path';
 // @ts-expect-error istextorbinary is not typed properly
 import { isBinary } from 'istextorbinary';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ContextCompactionType, DefaultTaskState, ToolApprovalState } from '@common/types';
+import { ContextCompactionType, DefaultTaskState, ModelModality, ToolApprovalState } from '@common/types';
 import { POWER_TOOL_FILE_READ, POWER_TOOL_GROUP_NAME, TOOL_GROUP_NAME_SEPARATOR } from '@common/tools';
 import { fileTypeFromBuffer } from 'file-type';
 import { v4 as uuidv4 } from 'uuid';
@@ -623,6 +624,72 @@ describe('Agent - getContextFilesAsToolCallMessages', () => {
     });
   });
 
+  describe('Context Image mediaType', () => {
+    it('should preserve the detected MIME type in file parts emitted by getFilesContentForPrompt', async () => {
+      const imageBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+
+      mockIsBinary.mockReturnValue(true);
+      mockFileTypeFromBuffer.mockResolvedValue({ mime: 'image/png', ext: 'png' });
+      mockTask.resolveContextFilePath = vi.fn((p: string) => Promise.resolve(`/test/project/${p}`));
+      mockFsReadFile.mockResolvedValueOnce(imageBuffer);
+
+      const contextFiles: ContextFile[] = [{ path: 'image.png', readOnly: true }];
+
+      const { imageParts } = await agent['getFilesContentForPrompt'](contextFiles, mockTask);
+
+      const filePart = imageParts.find((part) => part.type === 'file');
+      expect(filePart).toBeDefined();
+      expect(filePart).toEqual({
+        type: 'file',
+        data: imageBuffer.toString('base64'),
+        mediaType: 'image/png',
+      });
+    });
+
+    it('should preserve the detected MIME type in file parts emitted by getWorkingFilesMessages', async () => {
+      const imageBuffer = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+
+      mockIsBinary.mockReturnValue(true);
+      mockFileTypeFromBuffer.mockResolvedValue({ mime: 'image/jpeg', ext: 'jpg' });
+      mockTask.resolveContextFilePath = vi.fn((p: string) => Promise.resolve(`/test/project/${p}`));
+      mockFsReadFile.mockResolvedValueOnce(imageBuffer);
+
+      const contextFiles: ContextFile[] = [{ path: 'photo.jpeg', readOnly: true }];
+
+      const result = await agent['getWorkingFilesMessages'](mockTask, contextFiles);
+
+      const imageUserMessage = result.find((msg: any) => msg.role === 'user' && Array.isArray(msg.content) && (msg.content as any)[0]?.type === 'text');
+      expect(imageUserMessage).toBeDefined();
+
+      const filePart = (imageUserMessage!.content as any[]).find((part: any) => part.type === 'file');
+      expect(filePart).toBeDefined();
+      expect(filePart.mediaType).toBe('image/jpeg');
+      expect(filePart.data).toBe(imageBuffer.toString('base64'));
+    });
+
+    it('should preserve the detected MIME type in image parts emitted via getContextFilesMessages', async () => {
+      const imageBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+
+      mockIsBinary.mockReturnValue(true);
+      mockFileTypeFromBuffer.mockResolvedValue({ mime: 'image/gif', ext: 'gif' });
+      mockTask.resolveContextFilePath = vi.fn((p: string) => Promise.resolve(`/test/project/${p}`));
+      mockFsReadFile.mockResolvedValueOnce(imageBuffer);
+      mockProfile.toolApprovals = { [fileReadToolId]: ToolApprovalState.Never };
+      agent['getContextFilesMessages'] = originalGetContextFilesMessages;
+
+      const contextFiles: ContextFile[] = [{ path: 'animation.gif', readOnly: true }];
+
+      const result = await agent['getContextFilesAsToolCallMessages'](mockTask, mockProfile, contextFiles);
+
+      const imageUserMessage = result.find((msg: any) => msg.role === 'user' && Array.isArray(msg.content) && (msg.content as any)[0]?.type === 'text');
+      expect(imageUserMessage).toBeDefined();
+
+      const filePart = (imageUserMessage!.content as any[]).find((part: any) => part.type === 'file');
+      expect(filePart).toBeDefined();
+      expect(filePart.mediaType).toBe('image/gif');
+    });
+  });
+
   describe('File Content Reading', () => {
     beforeEach(() => {
       mockProfile.toolApprovals = {
@@ -1011,23 +1078,23 @@ describe('Agent - prepareMessages sanitisation', () => {
     mockProfile.toolApprovals = {
       [fileReadToolId]: ToolApprovalState.Always,
     };
-    mockTask.getRepositoryMappingFilesForPrompt = vi.fn().mockResolvedValue({ files: [{ path: '.aider-desk/mappings/map.md', readOnly: true, source: 'repo-mapping' }], overBudget: [] });
+    mockTask.getRepositoryMappingFilesForPrompt = vi
+      .fn()
+      .mockResolvedValue({ files: [{ path: '.aider-desk/mappings/map.md', readOnly: true, source: 'repo-mapping' }], overBudget: [] });
     mockTask.resolveContextFilePath = vi.fn((filePath: string) => Promise.resolve(`/test/project/${filePath}`));
     vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('mapping content') as any);
 
-    const messages = await agent['prepareMessages'](
-      mockTask,
-      mockProfile,
-      [],
-      [{ path: 'src/app.ts', readOnly: false }],
-      'test-provider/test-model',
-    );
+    const messages = await agent['prepareMessages'](mockTask, mockProfile, [], [{ path: 'src/app.ts', readOnly: false }], 'test-provider/test-model');
 
     const mappingToolCallIndex = messages.findIndex(
-      (message: any) => message.role === 'assistant' && Array.isArray(message.content) && message.content.some((part: any) => part.input?.filePath === '.aider-desk/mappings/map.md'),
+      (message: any) =>
+        message.role === 'assistant' &&
+        Array.isArray(message.content) &&
+        message.content.some((part: any) => part.input?.filePath === '.aider-desk/mappings/map.md'),
     );
     const contextToolCallIndex = messages.findIndex(
-      (message: any) => message.role === 'assistant' && Array.isArray(message.content) && message.content.some((part: any) => part.input?.filePath === 'src/app.ts'),
+      (message: any) =>
+        message.role === 'assistant' && Array.isArray(message.content) && message.content.some((part: any) => part.input?.filePath === 'src/app.ts'),
     );
 
     expect(mappingToolCallIndex).toBeGreaterThanOrEqual(0);
@@ -1040,31 +1107,37 @@ describe('Agent - prepareMessages sanitisation', () => {
     mockProfile.toolApprovals = {
       [fileReadToolId]: ToolApprovalState.Always,
     };
-    mockTask.getRepositoryMappingFilesForPrompt = vi.fn().mockResolvedValue({ files: [{ path: '.aider-desk/mappings/map.md', readOnly: true, source: 'repo-mapping' }], overBudget: [] });
+    mockTask.getRepositoryMappingFilesForPrompt = vi
+      .fn()
+      .mockResolvedValue({ files: [{ path: '.aider-desk/mappings/map.md', readOnly: true, source: 'repo-mapping' }], overBudget: [] });
     mockTask.resolveContextFilePath = vi.fn((filePath: string) => Promise.resolve(`/test/project/${filePath}`));
     vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('mapping content') as any);
 
-    const messages = await agent['prepareMessages'](
-      mockTask,
-      mockProfile,
-      [],
-      [{ path: 'src/app.ts', readOnly: false }],
-      'test-provider/test-model',
-    );
+    const messages = await agent['prepareMessages'](mockTask, mockProfile, [], [{ path: 'src/app.ts', readOnly: false }], 'test-provider/test-model');
 
     // 1. Mapping content is inlined (tool-call followed by tool-result with content).
     const mappingToolCallIndex = messages.findIndex(
-      (message: any) => message.role === 'assistant' && Array.isArray(message.content) && message.content.some((part: any) => part.input?.filePath === '.aider-desk/mappings/map.md'),
+      (message: any) =>
+        message.role === 'assistant' &&
+        Array.isArray(message.content) &&
+        message.content.some((part: any) => part.input?.filePath === '.aider-desk/mappings/map.md'),
     );
     expect(mappingToolCallIndex).toBeGreaterThanOrEqual(0);
     const mappingToolResult = messages.find(
-      (message: any) => message.role === 'tool' && Array.isArray(message.content) && message.content.some((part: any) => part.type === 'tool-result' && JSON.stringify(part.output).includes('mapping content')),
+      (message: any) =>
+        message.role === 'tool' &&
+        Array.isArray(message.content) &&
+        message.content.some((part: any) => part.type === 'tool-result' && JSON.stringify(part.output).includes('mapping content')),
     );
     expect(mappingToolResult).toBeDefined();
 
     // 2. The ordinary context file remains a working-files listing.
     const workingFilesMessage = messages.find(
-      (message: any) => message.role === 'user' && typeof message.content === 'string' && message.content.includes('currently in the working context') && message.content.includes('src/app.ts'),
+      (message: any) =>
+        message.role === 'user' &&
+        typeof message.content === 'string' &&
+        message.content.includes('currently in the working context') &&
+        message.content.includes('src/app.ts'),
     );
     expect(workingFilesMessage).toBeDefined();
 
@@ -1146,6 +1219,7 @@ describe('Agent - runAgent lifecycle persistence', () => {
       getProviderParameters: vi.fn(() => ({})),
       getCacheControl: vi.fn(() => undefined),
       getModelSettings: vi.fn(() => undefined),
+      getModelModalities: vi.fn(() => ({ input: [ModelModality.Text], output: [ModelModality.Text] })),
       getProviderTools: vi.fn(() => Promise.resolve({})),
       isStreamingDisabled: vi.fn(() => false),
       isToolCallStreamingDisabled: vi.fn(() => false),
@@ -1241,9 +1315,7 @@ describe('Agent - runAgent lifecycle persistence', () => {
     const result = await agent.runAgent(mockTask, mockProfile, prompt, 'agent', promptContext);
 
     // The initial user request is passed to addContextMessage
-    expect(mockTask.addContextMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'pc-1', role: 'user', content: prompt }),
-    );
+    expect(mockTask.addContextMessage).toHaveBeenCalledWith(expect.objectContaining({ id: 'pc-1', role: 'user', content: prompt }));
 
     // The user request is persisted and flushed before any model execution begins
     expect(persistenceLog[0]).toBe('add:user');
@@ -1327,12 +1399,22 @@ describe('Agent - runAgent lifecycle persistence', () => {
       .mockImplementationOnce((options: any) => {
         persistenceLog.push('model-execution');
         const stepEndPromise = options.onStepEnd(firstStep);
-        return { stream: (async function* () { await stepEndPromise; yield { type: 'finish-step' }; })() };
+        return {
+          stream: (async function* () {
+            await stepEndPromise;
+            yield { type: 'finish-step' };
+          })(),
+        };
       })
       .mockImplementationOnce((options: any) => {
         persistenceLog.push('model-execution');
         const stepEndPromise = options.onStepEnd(secondStep);
-        return { stream: (async function* () { await stepEndPromise; yield { type: 'finish-step' }; })() };
+        return {
+          stream: (async function* () {
+            await stepEndPromise;
+            yield { type: 'finish-step' };
+          })(),
+        };
       });
 
     const result = await agent.runAgent(mockTask, mockProfile, 'Do it', 'agent', { id: 'pc-1' });
@@ -1393,7 +1475,10 @@ describe('Agent - runAgent lifecycle persistence', () => {
       toolResults: [{ toolCallId: helperToolCallId, toolName: helperToolName, input: { toolName: 'x', availableTools: [] }, output: 'Error: no such tool' }],
       response: {
         messages: [
-          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: helperToolCallId, toolName: helperToolName, input: { toolName: 'x', availableTools: [] } }] },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool-call', toolCallId: helperToolCallId, toolName: helperToolName, input: { toolName: 'x', availableTools: [] } }],
+          },
           { role: 'tool', content: [{ type: 'tool-result', toolCallId: helperToolCallId, toolName: helperToolName, output: 'Error: no such tool' }] },
         ],
       },
@@ -1403,11 +1488,21 @@ describe('Agent - runAgent lifecycle persistence', () => {
     mockStreamText
       .mockImplementationOnce((options: any) => {
         const stepEndPromise = options.onStepEnd(helperStep);
-        return { stream: (async function* () { await stepEndPromise; yield { type: 'finish-step' }; })() };
+        return {
+          stream: (async function* () {
+            await stepEndPromise;
+            yield { type: 'finish-step' };
+          })(),
+        };
       })
       .mockImplementationOnce((options: any) => {
         const stepEndPromise = options.onStepEnd(finalStep);
-        return { stream: (async function* () { await stepEndPromise; yield { type: 'finish-step' }; })() };
+        return {
+          stream: (async function* () {
+            await stepEndPromise;
+            yield { type: 'finish-step' };
+          })(),
+        };
       });
 
     const result = await agent.runAgent(mockTask, mockProfile, 'Do it', 'agent', { id: 'pc-1' });
@@ -1543,6 +1638,7 @@ describe('Agent - compactMessagesIfNeeded', () => {
     task.getContextMessages = vi.fn().mockResolvedValue([]);
     task.addLogMessage = vi.fn();
     task.reloadGroupMessages = vi.fn();
+    task.sendTaskMessageRemoved = vi.fn();
 
     agent['prepareMessages'] = vi.fn().mockResolvedValue([]);
 
@@ -1714,6 +1810,57 @@ describe('Agent - compactMessagesIfNeeded', () => {
     const taskNearThreshold = await runCompact([...makeResultMessages(50000), toolMessage], 51500);
 
     expect(taskNearThreshold.compactConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes a target 10% below the effective threshold to task smart compaction', async () => {
+    agent = buildAgent(() => ({ maxInputTokens: 200000 }));
+    mockProfile.autoCompactionType = ContextCompactionType.Smart;
+
+    const task = await runCompact(makeResultMessages(120000), 80000);
+
+    expect(task.smartCompactConversation).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Array),
+      undefined,
+      { tokenTarget: { tokensBefore: 121000, threshold: 80000, targetTokens: 72000 } },
+      undefined,
+    );
+  });
+
+  it('does not trigger smart compaction when usage is between the target and threshold', async () => {
+    agent = buildAgent(() => ({ maxInputTokens: 200000 }));
+    mockProfile.autoCompactionType = ContextCompactionType.Smart;
+
+    const task = await runCompact(makeResultMessages(75000), 80000);
+
+    expect(task.smartCompactConversation).not.toHaveBeenCalled();
+  });
+
+  it('reloads a subagent conversation once and reports when it fits without the requested headroom', async () => {
+    agent = buildAgent(() => ({ maxInputTokens: 200000 }));
+    mockProfile.isSubagent = true;
+    mockProfile.autoCompactionType = ContextCompactionType.Smart;
+    const text = 'File content '.repeat(1000);
+    const task = await runCompact([
+      { id: 'read-call', role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'read', toolName: 'power---file_read', input: {} }] },
+      {
+        id: 'read-result',
+        role: 'tool',
+        content: [{ type: 'tool-result', toolCallId: 'read', toolName: 'power---file_read', output: { type: 'text', value: text } }],
+      },
+      ...Array.from({ length: 9 }, (_, i) => ({ id: `user-${i}`, role: 'user', content: 'continue' })),
+      ...makeResultMessages(100000),
+    ]);
+
+    expect(task.smartCompactConversation).not.toHaveBeenCalled();
+    expect(task.reloadGroupMessages).toHaveBeenCalledTimes(1);
+    expect(task.addLogMessage).toHaveBeenCalledExactlyOnceWith(
+      'info',
+      expect.stringMatching(/Smart-compacted at level 3: .* tokens \(saved ~.* Within the compaction threshold, but still above the 90000-token target/),
+      false,
+      undefined,
+      undefined,
+      true,
+    );
   });
 
   it('should not compact when the trailing tool result keeps the total below the threshold', async () => {
