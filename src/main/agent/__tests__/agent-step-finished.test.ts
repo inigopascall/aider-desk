@@ -5,10 +5,14 @@ import { z } from 'zod';
 import { AutonomyMode, ContextCompactionType, DefaultTaskState, ModelModality } from '@common/types';
 
 import { Agent } from '../agent';
+import { DurabilityManager } from '../durability/durability-manager';
+import { ModelRepetitionError } from '../repetition-guard';
+import { runSubagentTask } from '../subagent';
+import { transformMessages } from '../message-preparation/transformations';
 
 import type { LanguageModelV4GenerateResult, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import type { AgentStepFinishedEvent } from '@common/extensions';
-import type { TaskSettings } from '@common/types';
+import type { ContextMessage, PromptContext, TaskSettings } from '@common/types';
 import type { Task } from '@/task';
 
 import { createMockAgentProfile, createMockSettings } from '@/__tests__/mocks';
@@ -194,6 +198,8 @@ const createHarness = ({
     processResponseMessage: vi.fn(async () => undefined),
     addToolMessage: vi.fn(),
     addContextMessage: vi.fn(async () => undefined),
+    publishDurableMessages: vi.fn(),
+    sendTaskMessageRemoved: vi.fn(),
     removeMessage: vi.fn(),
     sendToolApprovalRequest: vi.fn(),
     startToolInput: vi.fn(),
@@ -225,12 +231,12 @@ const createHarness = ({
     maxTokens: undefined,
   });
 
-  const run = (tools: Record<string, unknown> = {}) => {
+  const run = (tools: Record<string, unknown> = {}, promptContext?: PromptContext) => {
     const getAvailableTools = vi.spyOn(agent as unknown as { getAvailableTools: () => Promise<Record<string, unknown>> }, 'getAvailableTools');
     getAvailableTools.mockResolvedValue(tools);
     return {
       getAvailableTools,
-      promise: agent.runAgent(task, profile, 'Solve it', 'agent', undefined, [], [], 'System prompt', true, abortController?.signal),
+      promise: agent.runAgent(task, profile, 'Solve it', 'agent', promptContext, [], [], 'System prompt', !isSubagent, abortController?.signal),
     };
   };
 
@@ -249,6 +255,162 @@ const createHarness = ({
     run,
   };
 };
+
+const loopingModel = (kind: 'text' | 'reasoning') => {
+  const unit = 'Ok. Emit. Done. ';
+  const limit = 100_000;
+  const cancel = vi.fn();
+  let emitted = '';
+  const model = new MockLanguageModelV4({
+    doStream: async () => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        start(controller) {
+          controller.enqueue({ type: 'stream-start', warnings: [] });
+          controller.enqueue({ type: `${kind}-start`, id: kind });
+        },
+        pull(controller) {
+          if (emitted.length < limit) {
+            emitted += unit;
+            controller.enqueue({ type: `${kind}-delta`, id: kind, delta: unit });
+          } else {
+            controller.enqueue({ type: `${kind}-end`, id: kind });
+            controller.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage });
+            controller.close();
+          }
+        },
+        cancel,
+      }),
+    }),
+  });
+  return { model, cancel, emitted: () => emitted };
+};
+
+const errorLog = /^Stopped the model's reply: it kept repeating ".+" \(\d+ times\)\.$/;
+
+const attachDurability = (task: Task) => {
+  const durability = new DurabilityManager(
+    {
+      getAgentExecutions: () => [],
+      saveAgentExecution: vi.fn(),
+      deleteAgentExecution: vi.fn(),
+      touchAgentExecutions: vi.fn(),
+      getAgentHeartbeatAt: () => new Map(),
+    },
+    task.getProjectDir(),
+    task.taskId,
+  );
+  const stored: ContextMessage[] = [];
+  const persist = vi.fn(async (messages: ContextMessage[]) => {
+    stored.push(...structuredClone(messages));
+  });
+  Object.assign(task, { durabilityManager: durability, persistDurableMessages: persist });
+  return { durability, persist, stored };
+};
+
+describe('streamed model repetition', () => {
+  it('aborts a newline-free text loop, persists the clipped reply, and never retries', async () => {
+    const { model, cancel, emitted } = loopingModel('text');
+    const abortController = new AbortController();
+    const harness = createHarness({ primaryModel: model, abortController, onAgentStepFinished: () => ({ continue: true }) });
+    const { durability, stored } = attachDurability(harness.task);
+    const promptContext = { id: 'repetition' };
+    await harness.run({}, promptContext).promise;
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(model.doStreamCalls[0].abortSignal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(abortController.signal.aborted).toBe(false);
+    expect(emitted().length).toBeLessThan(6000);
+    const assistantMessages = stored.filter((message) => message.role === 'assistant');
+    expect(assistantMessages).toHaveLength(1);
+    const content = assistantMessages[0].content;
+    expect(content).toEqual([{ type: 'text', text: expect.any(String) }]);
+    const raw = Array.isArray(content) && content[0].type === 'text' ? content[0].text : '';
+    expect(raw.length).toBeGreaterThanOrEqual(3000);
+    expect(raw.length).toBeLessThan(6000);
+    expect(emitted().startsWith(raw)).toBe(true);
+    expect(harness.task.addLogMessage).toHaveBeenCalledWith('error', expect.stringMatching(errorLog), true, promptContext, undefined, true);
+    expect(harness.task.updateTask).toHaveBeenCalledWith({ state: DefaultTaskState.Interrupted });
+    expect(durability.getRecoverableRoots()).toEqual([]);
+    expect(harness.agent.isRunning()).toBe(false);
+  });
+
+  it('propagates a reasoning repetition failure from the subagent without cancelling its parent', async () => {
+    const { model, cancel } = loopingModel('reasoning');
+    const abortController = new AbortController();
+    const harness = createHarness({ primaryModel: model, isSubagent: true, abortController });
+    const { promise } = harness.run();
+
+    await expect(promise).rejects.toBeInstanceOf(ModelRepetitionError);
+    await expect(promise).rejects.toMatchObject({
+      partialMessages: expect.arrayContaining([
+        expect.objectContaining({ role: 'assistant', content: [{ type: 'reasoning', text: expect.stringMatching(/^.{3000,5999}$/) }] }),
+      ]),
+    });
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(model.doStreamCalls[0].abortSignal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(abortController.signal.aborted).toBe(false);
+    expect(harness.task.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('retains failed subagent messages in the tool result while sending the error to the parent', async () => {
+    const { model } = loopingModel('text');
+    const harness = createHarness({ primaryModel: model, isSubagent: true });
+    const { persist } = attachDurability(harness.task);
+    Object.assign(harness.task, {
+      runSubagent: vi.fn((_profile, _prompt, _messages, _files, _system, _controller, context: PromptContext) => harness.run({}, context).promise),
+    });
+    const result = await runSubagentTask({ task: harness.task, targetSubagent: harness.profile, prompt: 'Solve it', parentToolCallId: 'child-call' });
+    if (result.status !== 'error') {
+      throw new Error(`Expected a repetition error, got ${result.status}`);
+    }
+    expect(result.error).toContain('Stopped the model');
+    expect(result.messages).toEqual(expect.arrayContaining([expect.objectContaining({ role: 'assistant' })]));
+    expect(persist).not.toHaveBeenCalled();
+
+    const [transformed] = transformMessages([
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'child-call',
+            toolName: 'subagents---run_task',
+            output: { type: 'json', value: JSON.parse(JSON.stringify(result)) },
+          },
+        ],
+      },
+    ]);
+    expect(transformed.content).toEqual([expect.objectContaining({ output: { type: 'error-text', value: result.error } })]);
+  });
+
+  it('passes ordinary streamed text through unchanged', async () => {
+    const text = 'A useful line.\n  The next line has indentation.';
+    const model = new MockLanguageModelV4({
+      doStream: async () =>
+        modelStream(
+          { type: 'stream-start', warnings: [] },
+          { type: 'text-start', id: 'reply' },
+          { type: 'text-delta', id: 'reply', delta: text.slice(0, 17) },
+          { type: 'text-delta', id: 'reply', delta: text.slice(17) },
+          { type: 'text-end', id: 'reply' },
+          { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage },
+        ),
+    });
+    const harness = createHarness({ primaryModel: model });
+    await harness.run().promise;
+
+    const streamed = vi
+      .mocked(harness.task.processResponseMessage)
+      .mock.calls.map(([message]) => message)
+      .filter((message) => !message.finished);
+    expect(streamed.map((message) => message.content).join('')).toBe(text);
+    expect(harness.task.addContextMessage).toHaveBeenCalledWith(expect.objectContaining({ role: 'assistant', content: [{ type: 'text', text }] }));
+    expect(vi.mocked(harness.task.addLogMessage).mock.calls.filter(([level]) => level === 'error')).toEqual([]);
+    expect(model.doStreamCalls[0].abortSignal?.aborted).toBe(false);
+  });
+});
 
 describe('Agent onAgentStepFinished continuation and model switching', () => {
   it('switches to a fallback model on streaming quota error without leaking primary metadata or headers', async () => {

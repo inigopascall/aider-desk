@@ -1345,6 +1345,7 @@
     "ephemeralGroupTooltip": "此线程/群组是临时性的——不会随任务保存，重新加载后将消失"
   },
   "errors": {
+    "modelRepetition": "已停止模型回复：它一直在重复 {{unit}}（{{count}} 次）。",
     "frozenTitle": "AIDER冻结了?",
     "frozenMessage": "Aider进程似乎已冻结。您想重启任务吗?",
     "removeMessageFailed": "删除消息失败 - 请重试",

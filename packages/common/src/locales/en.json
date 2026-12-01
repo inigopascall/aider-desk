@@ -1584,6 +1584,7 @@
     "ephemeralGroupTooltip": "This thread/group is ephemeral — it won't be saved with the task and will disappear after reload"
   },
   "errors": {
+    "modelRepetition": "Stopped the model's reply: it kept repeating {{unit}} ({{count}} times).",
     "frozenTitle": "AIDER FROZEN?",
     "frozenMessage": "Aider process seems to be frozen. Would you like to restart the task?",
     "removeMessageFailed": "Failed to remove message - please try again",

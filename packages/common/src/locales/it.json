@@ -1313,6 +1313,7 @@
     "ephemeralGroupTooltip": "Questo thread/gruppo è effimero: non verrà salvato con il compito e scomparirà dopo il ricaricamento"
   },
   "errors": {
+    "modelRepetition": "Risposta del modello interrotta: continuava a ripetere {{unit}} ({{count}} volte).",
     "frozenTitle": "AIDER BLOCCATO?",
     "frozenMessage": "Il processo Aider sembra essere bloccato. Vuoi riavviare il compito?",
     "removeMessageFailed": "Impossibile rimuovere il messaggio - riprova",

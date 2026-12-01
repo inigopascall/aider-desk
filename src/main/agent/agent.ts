@@ -60,6 +60,7 @@ import {
 import { EXTENSION_ORIGIN } from '@common/extensions';
 
 import { generateOnce } from './generate-once';
+import { createModelRepetitionGuard, ModelRepetitionError } from './repetition-guard';
 import { createPowerToolset } from './tools/power';
 import { createTodoToolset } from './tools/todo';
 import { createSearchParentTaskTool, createTasksToolset } from './tools/tasks';
@@ -1471,8 +1472,12 @@ export class Agent {
           logger.debug('Streaming enabled, using streamText');
           const toolCallStreamingDisabled = this.modelManager.isToolCallStreamingDisabled(provider, modelName);
           const streamedSteps = new StepResultQueue<StepResult<typeof toolSet>>();
+          // Aborts the stream and records the failure when the model output degenerates into repetition.
+          const repetitionGuard = createModelRepetitionGuard(effectiveAbortSignal, settings.language);
           const result = streamText({
             ...callParams,
+            model: wrapLanguageModel({ model: callParams.model as LanguageModelV4, middleware: repetitionGuard.middleware }),
+            abortSignal: repetitionGuard.signal,
             experimental_transform: smoothStream({
               delayInMs: 20,
               chunking: 'line',
@@ -1582,16 +1587,53 @@ export class Agent {
               }
             }
           } catch (streamError) {
-            if (effectiveAbortSignal?.aborted) {
-              throw streamError;
+            // A repetition abort is handled below; other errors follow the normal path.
+            if (!repetitionGuard.getFailure()) {
+              if (effectiveAbortSignal?.aborted) {
+                throw streamError;
+              }
+
+              if (isDurable && durability.get(executionId!)?.step?.calls.length) {
+                throw streamError;
+              }
+
+              thrownStreamError = streamError;
+              iterationError = iterationError ?? streamError;
+            }
+          }
+
+          const repetitionFailure = repetitionGuard.getFailure();
+          if (repetitionFailure) {
+            const { error: repetitionError, content: repetitionContent } = repetitionFailure;
+            if (streamingMessageIds.size > 0) {
+              this.removeUnfinishedStreamingMessages(task, streamingMessageIds);
             }
 
-            if (isDurable && durability.get(executionId!)?.step?.calls.length) {
-              throw streamError;
+            if (isDurable) {
+              // Keep tool call/result parts already recorded for this step alongside the clipped text.
+              const priorContent = durability.get(executionId!)?.step?.assistant.content;
+              const priorNonTextParts = Array.isArray(priorContent) ? priorContent.filter((part) => part.type !== 'text' && part.type !== 'reasoning') : [];
+              durability.captureAssistant(executionId!, [...repetitionContent, ...priorNonTextParts] as ContextAssistantMessage['content']);
+              await finalizeCancellation();
+            } else {
+              const repetitionMessage = {
+                id: currentResponseId,
+                role: 'assistant',
+                content: repetitionContent,
+                timestamp: Date.now(),
+                promptContext,
+              } as ContextAssistantMessage;
+              task.publishDurableMessages([repetitionMessage]);
+              if (includeInContext) {
+                await task.addContextMessage(repetitionMessage);
+              }
+              resultMessages.push(repetitionMessage);
             }
 
-            thrownStreamError = streamError;
-            iterationError = iterationError ?? streamError;
+            if (profile.isSubagent) {
+              Object.assign(repetitionError, { partialMessages: resultMessages });
+            }
+            throw repetitionError;
           }
         }
 
@@ -1872,6 +1914,18 @@ export class Agent {
         durability.complete(executionId!);
       }
     } catch (error) {
+      if (error instanceof ModelRepetitionError) {
+        logger.error('Model output repetition detected:', error);
+        task.addLogMessage('error', error.message, true, promptContext, undefined, true);
+        await task.flushContext();
+
+        if (profile.isSubagent || !includeInContext) {
+          throw error;
+        }
+        await task.updateTask({ state: DefaultTaskState.Interrupted });
+        return resultMessages;
+      }
+
       if (effectiveAbortSignal?.aborted) {
         logger.info('Prompt aborted by user');
         if (streamingMessageIds.size > 0) {

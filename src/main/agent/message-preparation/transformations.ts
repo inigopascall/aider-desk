@@ -54,6 +54,19 @@ export const transformMessages = (messages: ModelMessage[]): ModelMessage[] => {
           };
         }
       } else if (part.toolName === `${SUBAGENTS_TOOL_GROUP_NAME}${TOOL_GROUP_NAME_SEPARATOR}${SUBAGENTS_TOOL_RUN_TASK}`) {
+        const result = part.output.value;
+        // Errors carrying partial messages are sent to the model as plain error text only
+        if (
+          result &&
+          typeof result === 'object' &&
+          'messages' in result &&
+          Array.isArray(result.messages) &&
+          'error' in result &&
+          typeof result.error === 'string'
+        ) {
+          part.output = { type: 'error-text', value: result.error };
+          continue;
+        }
         const text = getSubagentFinalText(part.output.value);
         if (text !== undefined) {
           part.output = { type: 'text', value: text };

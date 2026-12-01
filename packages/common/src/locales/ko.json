@@ -1401,6 +1401,7 @@
     "ephemeralGroupTooltip": "이 스레드/그룹은 임시 항목입니다 — 작업과 함께 저장되지 않으며 다시 로드하면 사라집니다"
   },
   "errors": {
+    "modelRepetition": "모델 응답을 중단했습니다. {{unit}} 문구가 {{count}}번 반복되었습니다.",
     "frozenTitle": "AIDER가 멈췄나요?",
     "frozenMessage": "Aider 프로세스가 멈춘 것 같습니다. 작업을 재시작하시겠습니까?",
     "removeMessageFailed": "메시지를 제거하지 못했습니다 - 다시 시도해 주세요",

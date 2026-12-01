@@ -125,6 +125,7 @@ export const createSubagentsToolset = async (
       if (result.status === 'error') {
         return {
           error: result.error,
+          ...(result.messages ? { messages: result.messages } : {}),
           promptContext: result.promptContext,
         };
       }

@@ -1338,6 +1338,7 @@
     "ephemeralGroupTooltip": "Dieser Thread/diese Gruppe ist flüchtig — er/sie wird nicht mit der Aufgabe gespeichert und verschwindet nach dem Neuladen"
   },
   "errors": {
+    "modelRepetition": "Die Modellantwort wurde gestoppt: Das Modell wiederholte ständig {{unit}} ({{count}} Mal).",
     "frozenTitle": "AIDER EINGEFROREN?",
     "frozenMessage": "Der Aider-Prozess scheint eingefroren zu sein. Möchten Sie die Aufgabe neu starten?",
     "removeMessageFailed": "Nachricht konnte nicht entfernt werden - bitte versuchen Sie es erneut",

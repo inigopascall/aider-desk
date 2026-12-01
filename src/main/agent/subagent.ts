@@ -4,6 +4,8 @@ import { SUBAGENTS_TOOL_GROUP_NAME, SUBAGENTS_TOOL_RUN_TASK } from '@common/tool
 import { extractServerNameToolName } from '@common/utils';
 import { v4 as uuidv4 } from 'uuid';
 
+import { ModelRepetitionError } from './repetition-guard';
+
 import { Task } from '@/task';
 import logger from '@/logger';
 
@@ -41,6 +43,7 @@ export type RunSubagentTaskResult =
   | {
       status: 'error';
       error: string;
+      messages?: ContextMessage[];
       promptContext: PromptContext;
     };
 
@@ -157,7 +160,12 @@ const getSubagentContextMessages = (
 
       for (const part of matchingParts) {
         // @ts-expect-error part.output.value is expected to be in the output
-        const messages = (part.output.value as { messages: ContextMessage[] }).messages;
+        const output = part.output.value as { messages: ContextMessage[]; error?: unknown };
+        // Skip failed runs so retained failed text is not fed back into the child context
+        if (output && typeof output === 'object' && typeof output.error === 'string') {
+          continue;
+        }
+        const messages = output.messages;
         if (messages.length > 0) {
           acc.push(...messages);
         }
@@ -373,6 +381,7 @@ Make sure to reuse the previous conversation if possible.`
     return await finishOutcome({
       status: 'error',
       error: `Error running subagent '${targetSubagent.name}': ${errorMessage}`,
+      ...(parentToolCallId && error instanceof ModelRepetitionError && error.partialMessages ? { messages: error.partialMessages } : {}),
       promptContext,
     });
   }
